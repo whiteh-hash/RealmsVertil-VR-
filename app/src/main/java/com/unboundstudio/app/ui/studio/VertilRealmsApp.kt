@@ -51,6 +51,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -58,6 +59,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.unboundstudio.app.R
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.unboundstudio.app.agent.LlmProviderClient
 import com.unboundstudio.app.agent.LlmSettingsRepository
@@ -177,7 +179,9 @@ fun VertilRealmsApp(
                             VertilRealmsMark(
                                 modifier = Modifier
                                     .padding(vertical = 8.dp)
-                                    .size(26.dp),
+                                    .size(34.dp)
+                                    .testTag("rail_brand_mark"),
+                                contentDescription = stringResource(R.string.app_name),
                             )
                         },
                     ) {

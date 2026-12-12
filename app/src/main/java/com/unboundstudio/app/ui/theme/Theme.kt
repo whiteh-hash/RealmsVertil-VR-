@@ -1,6 +1,6 @@
 package com.unboundstudio.app.ui.theme
 
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
@@ -8,9 +8,9 @@ import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -136,54 +136,33 @@ fun VertilRealmsTheme(content: @Composable () -> Unit) {
 }
 
 /**
- * Emblema geométrico vectorial de VertilRealms (V bimetálica + arco orbital).
+ * Emblema oficial de VertilRealms (ciudadela flotante + ocaso + V bimetálica + anillo orbital).
  */
 @Composable
-fun VertilRealmsMark(modifier: Modifier = Modifier) {
-    val amber = MaterialTheme.colorScheme.primary
-    val amberGlow = MaterialTheme.colorScheme.secondary
-    val silver = MaterialTheme.colorScheme.onSurface
-    val silverMuted = MaterialTheme.colorScheme.onSurfaceVariant
+fun VertilRealmsMark(
+    modifier: Modifier = Modifier,
+    contentDescription: String? = null,
+) {
+    Image(
+        painter = painterResource(id = R.drawable.vertil_logo_mark),
+        contentDescription = contentDescription,
+        contentScale = ContentScale.Fit,
+        modifier = modifier,
+    )
+}
 
-    Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
-        fun px(x: Float) = x * w / 108f
-        fun py(y: Float) = y * h / 108f
-
-        val leftWing = Path().apply {
-            moveTo(px(20f), py(22f))
-            lineTo(px(37f), py(22f))
-            lineTo(px(54f), py(66f))
-            lineTo(px(45f), py(84f))
-            close()
-        }
-        drawPath(
-            path = leftWing,
-            brush = Brush.verticalGradient(listOf(silver, silverMuted)),
-        )
-
-        val rightWing = Path().apply {
-            moveTo(px(71f), py(22f))
-            lineTo(px(88f), py(22f))
-            lineTo(px(54f), py(84f))
-            lineTo(px(45f), py(66f))
-            close()
-        }
-        drawPath(
-            path = rightWing,
-            brush = Brush.verticalGradient(listOf(amberGlow, amber)),
-        )
-
-        val orbitalArc = Path().apply {
-            moveTo(px(14f), py(58f))
-            cubicTo(px(24f), py(76f), px(58f), py(66f), px(94f), py(32f))
-            cubicTo(px(78f), py(56f), px(44f), py(78f), px(14f), py(58f))
-            close()
-        }
-        drawPath(
-            path = orbitalArc,
-            brush = Brush.horizontalGradient(listOf(amber, amberGlow)),
-        )
-    }
+/**
+ * Logotipo completo oficial de VertilRealms con isotipo y palabra clave.
+ */
+@Composable
+fun VertilRealmsFullLogo(
+    modifier: Modifier = Modifier,
+    contentDescription: String? = null,
+) {
+    Image(
+        painter = painterResource(id = R.drawable.vertil_logo_full),
+        contentDescription = contentDescription,
+        contentScale = ContentScale.Fit,
+        modifier = modifier,
+    )
 }

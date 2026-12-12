@@ -278,7 +278,7 @@ Decididas (v0.3.1–v0.3.2, 2026-12-11):
 - [x] Transporte del puente: API oficial de plugins Android (`GodotPlugin` + `@UsedByGodot` + `emitSignal`) validado en teléfono físico.
 
 Resueltas / Pendientes de marca:
-- [x] Nombre no comercial elegido: **VertilRealms** (resuelve el conflicto previo de marca en Play Store; la dirección visual combina fondo obsidiana `#0B0E14`, acento ámbar `#FF7A00` y emblema geométrico V + arco orbital).
+- [x] Nombre no comercial elegido: **VertilRealms** (resuelve el conflicto previo de marca en Play Store; la dirección visual combina fondo obsidiana `#0B0E14`, acento ámbar `#FF7A00` y el logotipo oficial integrado — ciudadela flotante + V bimetálica + anillo orbital + palabra clave — en íconos adaptativos/legacy `mipmap-*`, `VertilRealmsMark` y `VertilRealmsFullLogo`).
 - [ ] Verificar licencia de TRELLIS antes de integrarlo.
 - [ ] `applicationId`/paquete actual: `com.unboundstudio.app` (se mantiene estable para compatibilidad de firma y builds; solo se cambiaría si se migra el ID de paquete antes de publicar).
 

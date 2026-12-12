@@ -42,13 +42,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.unboundstudio.app.R
 import com.unboundstudio.app.agent.AgentToolScope
 import com.unboundstudio.app.agent.LlmProviderType
 import com.unboundstudio.app.ui.theme.JetBrainsMonoFontFamily
+import com.unboundstudio.app.ui.theme.VertilRealmsFullLogo
 
 @Composable
 fun SettingsTab(state: StudioUiState, vm: StudioViewModel) {
@@ -58,7 +61,8 @@ fun SettingsTab(state: StudioUiState, vm: StudioViewModel) {
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .widthIn(max = 640.dp),
+                .widthIn(max = 640.dp)
+                .testTag("settings_list"),
             contentPadding = PaddingValues(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -237,17 +241,40 @@ fun SettingsTab(state: StudioUiState, vm: StudioViewModel) {
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                 ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Text("Runtime y Puente", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            text = "Motor: ${state.versionMotor} · Puente: ${state.versionPuente}",
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        VertilRealmsFullLogo(
+                            modifier = Modifier
+                                .size(76.dp)
+                                .testTag("settings_brand_full_logo"),
+                            contentDescription = stringResource(R.string.app_name),
                         )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.app_name),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            Text(
+                                text = stringResource(R.string.brand_tagline),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = "Motor: ${state.versionMotor} · Puente: ${state.versionPuente}",
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }

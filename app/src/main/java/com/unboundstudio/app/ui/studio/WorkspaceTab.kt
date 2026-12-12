@@ -228,7 +228,11 @@ private fun StudioTopToolbar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                VertilRealmsMark(modifier = Modifier.size(15.dp))
+                VertilRealmsMark(
+                    modifier = Modifier
+                        .size(20.dp)
+                        .testTag("workspace_brand_mark"),
+                )
                 Box(
                     modifier = Modifier
                         .size(6.dp)

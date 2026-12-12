@@ -2,11 +2,13 @@ package com.unboundstudio.app
 
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
@@ -333,5 +335,29 @@ class StudioWorkspaceUiTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("workspace_scene_list").assertIsDisplayed()
         composeRule.onNodeWithTag("scene_node_VertilSandbox").assertIsDisplayed()
+    }
+
+    @Test
+    fun official_vertil_logo_and_launcher_resources_render_across_studio() {
+        val context = composeRule.activity
+        assertTrue(context.resources.getDrawable(R.drawable.vertil_logo_mark, context.theme) != null)
+        assertTrue(context.resources.getDrawable(R.drawable.vertil_logo_full, context.theme) != null)
+        assertTrue(context.resources.getDrawable(R.drawable.ic_launcher_foreground, context.theme) != null)
+        assertTrue(context.resources.getDrawable(R.drawable.ic_launcher_monochrome, context.theme) != null)
+        assertTrue(context.resources.getDrawable(R.mipmap.ic_launcher, context.theme) != null)
+        assertTrue(context.resources.getDrawable(R.mipmap.ic_launcher_round, context.theme) != null)
+
+        launchStudio()
+        composeRule.onNodeWithTag("workspace_brand_mark").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("nav_inicio").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("home_brand_mark").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("nav_ajustes").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_list")
+            .performScrollToNode(hasTestTag("settings_brand_full_logo"))
+        composeRule.onNodeWithTag("settings_brand_full_logo").assertIsDisplayed()
     }
 }

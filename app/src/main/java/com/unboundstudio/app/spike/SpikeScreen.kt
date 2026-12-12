@@ -109,7 +109,10 @@ fun SpikeScreen(cliente: GodotBridgeClient, puenteListo: () -> Boolean = { true 
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        VertilRealmsMark(modifier = Modifier.size(30.dp))
+                        VertilRealmsMark(
+                            modifier = Modifier.size(36.dp),
+                            contentDescription = stringResource(R.string.app_name),
+                        )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = stringResource(R.string.app_name),
