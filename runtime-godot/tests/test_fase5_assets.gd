@@ -141,3 +141,23 @@ func _run_all() -> void:
 	})
 	_check("asset_import_gltf rechaza ruta inexistente",
 		not bool(r_imp_missing.get("ok", true)))
+
+	# 7. PBR aplicado a jerarquía Node3D raíz (patrón glTF)
+	var gltf_wrapper := Node3D.new()
+	gltf_wrapper.name = "GltfMockRoot"
+	var child_mesh := MeshInstance3D.new()
+	child_mesh.name = "ChildPart"
+	child_mesh.mesh = BoxMesh.new()
+	gltf_wrapper.add_child(child_mesh)
+	host.add_child(gltf_wrapper)
+
+	var r_pbr_hier := _call("asset_apply_pbr_maps", {
+		"nodo": "/root/Fase5AssetsHost/GltfMockRoot",
+		"albedo_path": "user://unbound/assets/test_pbr/albedo.png",
+		"max_texture_size": 32,
+	})
+	_check("asset_apply_pbr_maps aplica material a hijos de jerarquía Node3D/glTF",
+		bool(r_pbr_hier.get("ok", false))
+		and int(r_pbr_hier.get("evidencia", {}).get("nodes_updated", 0)) == 1
+		and child_mesh.material_override is StandardMaterial3D)
+

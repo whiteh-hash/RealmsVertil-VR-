@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -319,6 +320,25 @@ fun WorkspacePromptPane(state: StudioUiState, vm: StudioViewModel) {
                 enabled = state.motorConectado && !state.ocupado,
                 modifier = Modifier.testTag("prompt_chip_fx_f2"),
                 label = { Text("FX 3D", style = MaterialTheme.typography.labelMedium) },
+            )
+            val attachedCount = state.activeProject?.assetIds?.size ?: 0
+            FilterChip(
+                selected = attachedCount > 0,
+                onClick = { vm.selectTab(StudioTab.ASSETS) },
+                modifier = Modifier.testTag("workspace_open_assets_chip"),
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Filled.Storefront,
+                        contentDescription = null,
+                        modifier = Modifier.size(14.dp),
+                    )
+                },
+                label = {
+                    Text(
+                        text = if (attachedCount > 0) "Assets ($attachedCount)" else "Assets CC0",
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                },
             )
             FilterChip(
                 selected = false,

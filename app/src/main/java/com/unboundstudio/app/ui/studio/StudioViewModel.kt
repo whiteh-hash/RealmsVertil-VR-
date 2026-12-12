@@ -866,20 +866,7 @@ class StudioViewModel(
 
         val activeAssetIds = activeProj?.assetIds.orEmpty().toSet()
         val attachedAssets = _uiState.value.cachedAssets.filter { it.id in activeAssetIds }
-        val agentBridge = AgentAssetBridgeGateway(
-            delegate = cliente,
-            storeClient = assetStoreClient,
-            cacheStore = assetCacheStore,
-            activeProjectIdProvider = { _uiState.value.activeProjectId },
-            onAssetResolved = { resolved ->
-                val proj = _uiState.value.activeProject
-                if (proj != null && projectStore != null && resolved.id !in proj.assetIds) {
-                    viewModelScope.launch(Dispatchers.IO) {
-                        projectStore.updateProject(proj.copy(assetIds = proj.assetIds + resolved.id))
-                    }
-                }
-            },
-        )
+        val agentBridge = createAssetAwareGateway()
         val orchestrator = AgentOrchestrator(bridge = agentBridge, llmClient = llmClient)
         agentJob = viewModelScope.launch {
             orchestrator.run(raw, cfg, effectiveSheet, effectiveDesign, attachedAssets).collect { event ->
@@ -1034,7 +1021,7 @@ class StudioViewModel(
             return
         }
 
-        // Soporte directo de comando "<herramienta> {json}" sobre las 64 herramientas
+        // Soporte directo de comando "<herramienta> {json}" sobre las 73 herramientas (incluye tienda CC0)
         val spaceIdx = raw.indexOf(' ')
         if (spaceIdx > 0) {
             val maybeTool = raw.substring(0, spaceIdx).trim()
@@ -1043,7 +1030,8 @@ class StudioViewModel(
                 val parsed = runCatching { JSONObject(maybeJson) }.getOrNull()
                 if (parsed != null) {
                     _uiState.update { it.copy(promptInput = "", lastPromptStatus = "Ejecutando $maybeTool en Godot…") }
-                    ejecutarBloque(maybeTool) { cliente.llamar(maybeTool, parsed) }
+                    val gateway = createAssetAwareGateway()
+                    ejecutarBloque(maybeTool) { gateway.llamar(maybeTool, parsed) }
                     return
                 }
             }
@@ -1711,7 +1699,23 @@ class StudioViewModel(
         _uiState.update { it.copy(selectedAssetForDetail = null) }
     }
 
-    fun buscarAssets() {
+    private fun createAssetAwareGateway(): AgentAssetBridgeGateway =
+        AgentAssetBridgeGateway(
+            delegate = cliente,
+            storeClient = assetStoreClient,
+            cacheStore = assetCacheStore,
+            activeProjectIdProvider = { _uiState.value.activeProjectId },
+            onAssetResolved = { resolved ->
+                val proj = _uiState.value.activeProject
+                if (proj != null && projectStore != null && resolved.id !in proj.assetIds) {
+                    viewModelScope.launch(Dispatchers.IO) {
+                        projectStore.updateProject(proj.copy(assetIds = proj.assetIds + resolved.id))
+                    }
+                }
+            },
+        )
+
+    fun buscarAssets(forceRefresh: Boolean = false) {
         val state = _uiState.value
         if (state.assetSource == AssetSource.COLLECTION || state.assetSearching) return
         val source = state.assetSource
@@ -1736,6 +1740,7 @@ class StudioViewModel(
                         kind = kind,
                         lodOnly = lodOnly,
                         limit = 24,
+                        forceRefresh = forceRefresh,
                     )
                     AssetSource.AMBIENT_CG -> assetStoreClient.searchAmbientCg(
                         query = query,
@@ -1944,6 +1949,7 @@ class StudioViewModel(
                     }
                     AssetKind.PBR_MATERIAL -> {
                         val previewMeshName = "PBR_${asset.slug.take(18)}"
+                        val previewPath = "/root/VertilSandbox/$previewMeshName"
                         cliente.llamar(
                             "node_create",
                             JSONObject()
@@ -1951,8 +1957,16 @@ class StudioViewModel(
                                 .put("clase", "CSGBox3D")
                                 .put("nombre", previewMeshName),
                         )
+                        cliente.llamar(
+                            "node_set_property",
+                            JSONObject().put("ruta", previewPath).put("propiedad", "size").put("valor", vec3(2.0, 2.0, 2.0)),
+                        )
+                        cliente.llamar(
+                            "node_set_property",
+                            JSONObject().put("ruta", previewPath).put("propiedad", "position").put("valor", vec3(0.0, 1.0, 0.0)),
+                        )
                         val mapsArgs = JSONObject()
-                            .put("nodo", "/root/VertilSandbox/$previewMeshName")
+                            .put("nodo", previewPath)
                             .put("max_texture_size", maxTex)
                         asset.godotPbrMaps["albedo"]?.let { mapsArgs.put("albedo_path", it) }
                         asset.godotPbrMaps["normal"]?.let { mapsArgs.put("normal_path", it) }

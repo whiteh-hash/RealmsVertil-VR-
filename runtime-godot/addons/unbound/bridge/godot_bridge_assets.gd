@@ -280,17 +280,35 @@ static func _t_asset_apply_pbr_maps(bridge: Node, args: Dictionary) -> Dictionar
         var uv := float(args.get("uv_scale", 1.0))
         mat.uv1_scale = Vector3(uv, uv, uv)
 
+    var updated_count := 0
     if nodo is GeometryInstance3D:
         (nodo as GeometryInstance3D).material_override = mat
+        updated_count += 1
     elif nodo is CSGShape3D:
         (nodo as CSGShape3D).set("material", mat)
+        updated_count += 1
     else:
-        return _err("El nodo %s (%s) no acepta material PBR directo" % [nodo.name, nodo.get_class()])
+        var stack: Array[Node] = []
+        for c in nodo.get_children():
+            stack.append(c)
+        while not stack.is_empty():
+            var cur: Node = stack.pop_back()
+            if cur is GeometryInstance3D:
+                (cur as GeometryInstance3D).material_override = mat
+                updated_count += 1
+            elif cur is CSGShape3D:
+                (cur as CSGShape3D).set("material", mat)
+                updated_count += 1
+            for ch in cur.get_children():
+                stack.append(ch)
+        if updated_count == 0:
+            return _err("El nodo %s (%s) ni sus hijos aceptan material PBR directo" % [nodo.name, nodo.get_class()])
 
     return _ok({
         "nodo": str(nodo.get_path()),
         "maps_applied": applied,
         "max_texture_size": max_size,
+        "nodes_updated": updated_count,
     }, true)
 
 
@@ -307,6 +325,12 @@ static func _t_asset_apply_hdri(bridge: Node, args: Dictionary) -> Dictionary:
 
     var padre_path := String(args.get("padre", "/root/VertilSandbox")).strip_edges()
     var padre: Node = bridge.call("_resolver_nodo", padre_path)
+    if padre == null and padre_path == "/root/VertilSandbox":
+        var root_win := bridge.get_tree().root
+        var sb := Node3D.new()
+        sb.name = "VertilSandbox"
+        root_win.add_child(sb)
+        padre = sb
     if padre == null:
         return _err("El padre no existe: %s" % padre_path)
 

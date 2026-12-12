@@ -126,6 +126,7 @@ class Phase5BlockBAssetStoreTest {
         val pbrZipBytes = buildZipBytes(
             "Bricks01_1K_Color.jpg" to byteArrayOf(1, 2, 3),
             "Bricks01_1K_NormalGL.jpg" to byteArrayOf(4, 5, 6),
+            "Bricks01_1K_NormalDX.jpg" to byteArrayOf(4, 5, 6),
             "Bricks01_1K_Roughness.jpg" to byteArrayOf(7, 8, 9),
             "../../outside_target/pwned.txt" to "bad".toByteArray(),
         )
@@ -502,8 +503,13 @@ class Phase5BlockBAssetStoreTest {
         composeRule.onNodeWithTag("asset_fav_polyhaven:stone_well").performClick()
         composeRule.onNodeWithTag("asset_license_manifest_card").performScrollTo().assertIsDisplayed()
 
-        // Importar 3D al viewport real -> llama asset_import_gltf y vuelve al Estudio
-        composeRule.onNodeWithTag("asset_import_polyhaven:stone_well").performScrollTo().performClick()
+        // Abrir ficha de detalle -> muestra tamaño/triángulos y botón favorito en caché
+        composeRule.onNodeWithTag("asset_card_polyhaven:stone_well").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("asset_detail_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("asset_detail_favorite_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("asset_detail_import_button").performClick()
+
         composeRule.waitUntil(timeoutMillis = 5_000) {
             ShadowLooper.idleMainLooper()
             bridge.calls.any { it.first == "asset_import_gltf" }
@@ -511,6 +517,13 @@ class Phase5BlockBAssetStoreTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("workspace_root").assertIsDisplayed()
         assertTrue(bridge.calls.any { it.first == "asset_import_gltf" })
+
+        // En Estudio -> Prompt muestra el chip de Assets (1) y navega de vuelta a la tienda
+        composeRule.onNodeWithTag("panel_state_expandido").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("workspace_open_assets_chip").performScrollTo().assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("asset_store_list").assertIsDisplayed()
     }
 
     private fun buildZipBytes(vararg entries: Pair<String, ByteArray>): ByteArray {

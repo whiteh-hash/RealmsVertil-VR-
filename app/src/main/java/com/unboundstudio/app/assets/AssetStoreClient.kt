@@ -53,12 +53,14 @@ data class DownloadedAssetBundle(
 class AssetStoreClient(
     private val transport: AssetHttpTransport = OkHttpAssetTransport(),
 ) {
+    private val polyHavenCatalogCache = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     fun searchPolyHaven(
         query: String = "",
         kind: AssetKind = AssetKind.ALL,
         lodOnly: Boolean = false,
         limit: Int = 24,
+        forceRefresh: Boolean = false,
     ): Result<List<CatalogAsset>> = runCatching {
         val typeParam = when (kind) {
             AssetKind.MODEL_3D -> "models"
@@ -66,12 +68,17 @@ class AssetStoreClient(
             AssetKind.HDRI_SKY -> "hdris"
             AssetKind.ALL -> "models,textures,hdris"
         }
-        val url = "https://api.polyhaven.com/assets?t=$typeParam"
-        val resp = transport.get(url)
-        if (!resp.isSuccessful) {
-            error("Poly Haven respondió HTTP ${resp.code}")
+        val bodyText = if (!forceRefresh && polyHavenCatalogCache.containsKey(typeParam)) {
+            polyHavenCatalogCache.getValue(typeParam)
+        } else {
+            val url = "https://api.polyhaven.com/assets?t=$typeParam"
+            val resp = transport.get(url)
+            if (!resp.isSuccessful) {
+                error("Poly Haven respondió HTTP ${resp.code}")
+            }
+            resp.bodyText().also { polyHavenCatalogCache[typeParam] = it }
         }
-        val root = JSONObject(resp.bodyText())
+        val root = JSONObject(bodyText)
         val qLower = query.trim().lowercase()
         val results = mutableListOf<CatalogAsset>()
         val keys = root.keys()
@@ -345,9 +352,12 @@ class AssetStoreClient(
         val zipDownloads = categories.optJSONObject("zip")?.optJSONArray("downloads")
         val glbDownloads = categories.optJSONObject("gltf")?.optJSONArray("downloads")
             ?: categories.optJSONObject("glb")?.optJSONArray("downloads")
+        val hdriDownloads = categories.optJSONObject("hdr")?.optJSONArray("downloads")
+            ?: categories.optJSONObject("exr")?.optJSONArray("downloads")
+            ?: categories.optJSONObject("tonemapped")?.optJSONArray("downloads")
 
-        val chosenList = glbDownloads ?: zipDownloads ?: return emptyList()
-        val isZip = glbDownloads == null
+        val chosenList = glbDownloads ?: hdriDownloads ?: zipDownloads ?: return emptyList()
+        val isZip = glbDownloads == null && hdriDownloads == null
         var bestObj: JSONObject? = null
         var bestScore = -1
         for (i in 0 until chosenList.length()) {
@@ -370,12 +380,21 @@ class AssetStoreClient(
         }.orEmpty()
         if (url.isEmpty()) return emptyList()
         val attr = bestObj?.optString("attribute", "1K").orEmpty()
-        val ext = if (isZip) "zip" else "glb"
+        val ext = when {
+            isZip -> "zip"
+            hdriDownloads != null -> if (url.endsWith(".exr", ignoreCase = true)) "exr" else "hdr"
+            else -> "glb"
+        }
+        val role = when {
+            isZip -> "archive"
+            hdriDownloads != null -> "hdri"
+            else -> "model"
+        }
         return listOf(
             AssetDownloadFile(
                 relativePath = "${assetId}_$attr.$ext",
                 url = url,
-                role = if (isZip) "archive" else "model",
+                role = role,
                 isZipArchive = isZip,
                 sizeBytes = bestObj?.optLong("size", 0L) ?: 0L,
             ),
@@ -462,7 +481,8 @@ class AssetStoreClient(
                     pbrMaps["albedo"] = godotPath
                     return godotPath
                 }
-                lower.contains("normalgl") || lower.contains("nor_gl") || lower.contains("normal") -> {
+                lower.contains("normalgl") || lower.contains("nor_gl") ||
+                    (lower.contains("normal") && !lower.contains("normaldx") && !lower.contains("nor_dx")) -> {
                     pbrMaps["normal"] = godotPath
                 }
                 lower.contains("rough") -> {

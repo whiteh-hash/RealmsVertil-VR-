@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Landscape
 import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.ViewInAr
@@ -204,6 +205,20 @@ fun AssetStoreTab(state: StudioUiState, vm: StudioViewModel) {
                             contentDescription = "Buscar assets CC0",
                             modifier = Modifier.size(16.dp),
                         )
+                    }
+                    if (state.assetSource != AssetSource.COLLECTION) {
+                        IconButton(
+                            onClick = { vm.buscarAssets(forceRefresh = true) },
+                            enabled = !state.assetSearching,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("asset_refresh_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Refresh,
+                                contentDescription = "Actualizar catálogo CC0",
+                            )
+                        }
                     }
                 }
             }
@@ -385,17 +400,19 @@ fun AssetStoreTab(state: StudioUiState, vm: StudioViewModel) {
         }
 
         state.selectedAssetForDetail?.let { detail ->
+            val currentAsset = state.cachedAssets.firstOrNull { it.id == detail.id } ?: detail
             AssetDetailModal(
-                asset = detail,
-                isDownloading = state.assetDownloadingIds.contains(detail.id),
-                isAttached = state.activeProject?.assetIds?.contains(detail.id) == true,
+                asset = currentAsset,
+                isDownloading = state.assetDownloadingIds.contains(currentAsset.id),
+                isAttached = state.activeProject?.assetIds?.contains(currentAsset.id) == true,
                 motorConectado = state.motorConectado,
                 onDismiss = { vm.cerrarDetalleAsset() },
-                onDownload = { vm.descargarAsset(detail) },
-                onAttach = { vm.adjuntarAssetAProyecto(detail) },
+                onDownload = { vm.descargarAsset(currentAsset) },
+                onAttach = { vm.adjuntarAssetAProyecto(currentAsset) },
+                onToggleFavorite = { vm.alternarFavoritoAsset(currentAsset.id) },
                 onImport3D = {
                     vm.cerrarDetalleAsset()
-                    vm.importarAssetEnEscena(detail)
+                    vm.importarAssetEnEscena(currentAsset)
                 },
             )
         }
@@ -682,8 +699,22 @@ private fun AssetDetailModal(
     onDismiss: () -> Unit,
     onDownload: () -> Unit,
     onAttach: () -> Unit,
+    onToggleFavorite: () -> Unit,
     onImport3D: () -> Unit,
 ) {
+    val sizeBytes = if (asset.cachedSizeBytes > 0L) {
+        asset.cachedSizeBytes
+    } else {
+        asset.downloadFiles.sumOf { it.sizeBytes }
+    }
+    val sizeLabel = when {
+        sizeBytes >= 1_048_576L -> "%.1f MB".format(sizeBytes / 1_048_576.0)
+        sizeBytes >= 1024L -> "${sizeBytes / 1024L} KB"
+        sizeBytes > 0L -> "$sizeBytes B"
+        else -> "Estándar móvil (${asset.resolution})"
+    }
+    val trisLabel = asset.triangleEstimate?.let { "$it triángulos" } ?: "Presupuesto móvil ≤ 25k"
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -715,7 +746,33 @@ private fun AssetDetailModal(
                 modifier = Modifier.padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(asset.title, style = MaterialTheme.typography.titleLarge)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = asset.title,
+                        style = MaterialTheme.typography.titleLarge,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (asset.isCached) {
+                        IconButton(
+                            onClick = onToggleFavorite,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("asset_detail_favorite_button"),
+                        ) {
+                            Icon(
+                                imageVector = if (asset.isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                                contentDescription = "Alternar favorito",
+                                tint = if (asset.isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
                 Text(
                     text = "Fuente: ${asset.source.label} · Autor: ${asset.author}",
                     style = MaterialTheme.typography.bodySmall,
@@ -726,11 +783,23 @@ private fun AssetDetailModal(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.tertiary,
                 )
+                Text(
+                    text = "Tamaño: $sizeLabel · Geometría: $trisLabel",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 if (asset.categories.isNotEmpty() || asset.tags.isNotEmpty()) {
                     Text(
                         text = (asset.categories + asset.tags).distinct().take(8).joinToString(" · "),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (asset.godotPbrMaps.isNotEmpty()) {
+                    Text(
+                        text = "Mapas PBR: ${asset.godotPbrMaps.keys.joinToString(", ")}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.secondary,
                     )
                 }
                 if (asset.godotEntryPath.isNotBlank()) {
@@ -742,13 +811,17 @@ private fun AssetDetailModal(
                     )
                 }
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     TextButton(
                         onClick = onDismiss,
-                        modifier = Modifier.minimumInteractiveComponentSize(),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("asset_detail_close_button"),
                     ) {
                         Text("Cerrar")
                     }
@@ -757,8 +830,8 @@ private fun AssetDetailModal(
                             onClick = onDownload,
                             enabled = !isDownloading,
                             modifier = Modifier
-                                .padding(end = 6.dp)
-                                .minimumInteractiveComponentSize(),
+                                .minimumInteractiveComponentSize()
+                                .testTag("asset_detail_download_button"),
                         ) {
                             Text("Descargar")
                         }
@@ -767,15 +840,17 @@ private fun AssetDetailModal(
                         onClick = onAttach,
                         enabled = !isDownloading,
                         modifier = Modifier
-                            .padding(end = 6.dp)
-                            .minimumInteractiveComponentSize(),
+                            .minimumInteractiveComponentSize()
+                            .testTag("asset_detail_attach_button"),
                     ) {
                         Text(if (isAttached) "Vinculado" else "Al proyecto")
                     }
                     Button(
                         onClick = onImport3D,
                         enabled = !isDownloading && motorConectado,
-                        modifier = Modifier.minimumInteractiveComponentSize(),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("asset_detail_import_button"),
                     ) {
                         Text("Importar 3D")
                     }
