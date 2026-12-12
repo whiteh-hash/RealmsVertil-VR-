@@ -189,6 +189,7 @@ void fragment() {
 """
 	var mat := ShaderMaterial.new()
 	mat.shader = shader
+	mat.render_priority = -1
 	_studio_grid_mat = mat
 
 	var plane := PlaneMesh.new()
@@ -419,6 +420,10 @@ func notificar_mutacion_puente(herramienta: String, _args: Dictionary) -> void:
 		"multimesh_populate",
 		"chunk_stream_configure",
 		"particles_emit_setup",
+		"asset_import_gltf",
+		"asset_import_universal",
+		"asset_import_heightmap",
+		"asset_preview_material_or_shader",
 		"sandbox_restore",
 	]
 	if mutaciones_espaciales.has(herramienta):

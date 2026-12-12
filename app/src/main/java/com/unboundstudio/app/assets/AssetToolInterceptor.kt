@@ -48,6 +48,9 @@ class AgentAssetBridgeGateway(
         val collected = mutableListOf<CatalogAsset>()
         val errors = mutableListOf<String>()
 
+        if (sourceRaw == "all" || sourceRaw == "vertil_fx" || sourceRaw == "curated") {
+            collected.addAll(CuratedMarketplaceCatalog.search(query = query, kind = kind))
+        }
         if (sourceRaw == "all" || sourceRaw == "polyhaven") {
             client.searchPolyHaven(query = query, kind = kind, lodOnly = lodOnly, limit = 10)
                 .onSuccess { collected.addAll(it) }
@@ -71,13 +74,15 @@ class AgentAssetBridgeGateway(
         }
 
         val itemsArr = JSONArray()
-        merged.take(16).forEach { asset ->
+        merged.take(18).forEach { asset ->
             itemsArr.put(
                 JSONObject()
                     .put("id", asset.id)
                     .put("title", asset.title)
                     .put("source", asset.source.id)
                     .put("kind", asset.kind.id)
+                    .put("category", asset.resourceCategory.id)
+                    .put("subtype", asset.resourceSubtype.id)
                     .put("author", asset.author)
                     .put("license", asset.license)
                     .put("has_lods", asset.hasLods)
@@ -96,7 +101,8 @@ class AgentAssetBridgeGateway(
         val assetId = args.optString("id", "").trim()
         if (assetId.isEmpty()) return failResp("Falta 'id' del asset", inicio)
         val cached = cacheStore?.cachedAssetsFlow?.value?.firstOrNull { it.id == assetId }
-        val known = cached ?: discoveredAssets[assetId] ?: inferAssetFromId(assetId)
+        val curated = CuratedMarketplaceCatalog.findById(assetId)
+        val known = cached ?: curated ?: discoveredAssets[assetId] ?: inferAssetFromId(assetId)
         val resolved = if (known.source == AssetSource.POLY_HAVEN && known.downloadFiles.isEmpty() && storeClient != null) {
             storeClient.resolvePolyHavenFiles(known).getOrNull()?.let { files ->
                 known.copy(downloadFiles = files)
@@ -111,11 +117,10 @@ class AgentAssetBridgeGateway(
     private fun handleResolve(args: JSONObject, inicio: Long): GodotBridgeClient.Respuesta {
         val assetId = args.optString("id", "").trim()
         if (assetId.isEmpty()) return failResp("Falta 'id' del asset para asset_resolve", inicio)
-        val client = storeClient ?: return failResp("AssetStoreClient no disponible", inicio)
         val cache = cacheStore ?: return failResp("AssetCacheStore no disponible", inicio)
 
         val existing = cache.cachedAssetsFlow.value.firstOrNull { it.id == assetId }
-        val targetAsset = existing ?: discoveredAssets[assetId] ?: inferAssetFromId(assetId)
+        val targetAsset = existing ?: CuratedMarketplaceCatalog.findById(assetId) ?: discoveredAssets[assetId] ?: inferAssetFromId(assetId)
 
         if (!AssetLicensePolicy.isAllowed(targetAsset.license)) {
             return failResp("Licencia rechazada por política §10.2: ${targetAsset.license}", inicio)
@@ -123,7 +128,15 @@ class AgentAssetBridgeGateway(
 
         val resolvedAsset = if (existing != null && existing.isCached && existing.godotEntryPath.isNotBlank()) {
             existing
+        } else if (targetAsset.source == AssetSource.VERTIL_CURATED) {
+            val destDir = cache.assetDirectoryFor(targetAsset)
+            val saved = CuratedMarketplaceCatalog.materializeCuratedAsset(targetAsset, destDir, cache.previewDirectory())
+            runBlocking {
+                cache.saveCachedAsset(saved, activeProjectIdProvider())
+            }
+            saved
         } else {
+            val client = storeClient ?: return failResp("AssetStoreClient no disponible", inicio)
             val files = if (targetAsset.downloadFiles.isNotEmpty()) {
                 targetAsset.downloadFiles
             } else if (targetAsset.source == AssetSource.POLY_HAVEN) {
@@ -168,6 +181,8 @@ class AgentAssetBridgeGateway(
             .put("id", resolvedAsset.id)
             .put("title", resolvedAsset.title)
             .put("kind", resolvedAsset.kind.id)
+            .put("category", resolvedAsset.resourceCategory.id)
+            .put("subtype", resolvedAsset.resourceSubtype.id)
             .put("license", resolvedAsset.license)
             .put("author", resolvedAsset.author)
             .put("godot_entry_path", resolvedAsset.godotEntryPath)
@@ -194,9 +209,11 @@ class AgentAssetBridgeGateway(
         timeoutMs: Long,
     ): GodotBridgeClient.Respuesta {
         val localAssets = cacheStore?.cachedAssetsFlow?.value.orEmpty()
+        val manifest = cacheStore?.manifestFlow?.value.orEmpty()
         val godotResp = delegate.llamar("store_cache_list", args, timeoutMs)
         val ev = JSONObject()
             .put("local_cached_count", localAssets.size)
+            .put("manifest_count", manifest.size)
             .put(
                 "assets",
                 JSONArray().apply {
@@ -206,6 +223,8 @@ class AgentAssetBridgeGateway(
                                 .put("id", a.id)
                                 .put("title", a.title)
                                 .put("kind", a.kind.id)
+                                .put("category", a.resourceCategory.id)
+                                .put("subtype", a.resourceSubtype.id)
                                 .put("license", a.license)
                                 .put("author", a.author)
                                 .put("godot_entry_path", a.godotEntryPath)
@@ -214,11 +233,18 @@ class AgentAssetBridgeGateway(
                     }
                 },
             )
+            .put(
+                "manifest",
+                JSONArray().apply {
+                    manifest.forEach { put(it.toJson()) }
+                },
+            )
             .put("godot_cache", godotResp.evidencia ?: JSONObject.NULL)
         return okResp(ev, inicio)
     }
 
     private fun inferAssetFromId(rawId: String): CatalogAsset {
+        CuratedMarketplaceCatalog.findById(rawId)?.let { return it }
         val parts = rawId.split(":", limit = 2)
         val source = if (parts.size == 2) AssetSource.fromId(parts[0]) else AssetSource.POLY_HAVEN
         val slug = if (parts.size == 2) parts[1] else rawId

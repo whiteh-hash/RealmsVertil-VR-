@@ -163,14 +163,17 @@ static func _collect_mesh_stats(root_node: Node) -> Dictionary:
 static func _t_asset_import_gltf(bridge: Node, args: Dictionary) -> Dictionary:
     var ruta := String(args.get("ruta", "")).strip_edges()
     if ruta == "":
-        return _err("Falta 'ruta' del modelo .glb/.gltf/.tscn")
+        return _err("Falta 'ruta' del modelo .glb/.gltf/.obj/.tscn")
+    var ext := ruta.get_extension().to_lower()
+    if ext == "obj" or ext == "fbx":
+        return GodotBridgeUniversal._t_import_universal(bridge, args)
     var resuelta := _resolver_ruta_lectura(bridge, ruta)
     if resuelta == "":
         return _err("El archivo de asset no existe: %s" % ruta)
 
-    var ext := resuelta.get_extension().to_lower()
+    ext = resuelta.get_extension().to_lower()
     if not ["glb", "gltf", "tscn"].has(ext):
-        return _err("Formato no soportado para asset_import_gltf (usa .glb, .gltf o .tscn): %s" % ruta)
+        return _err("Formato no soportado para asset_import_gltf (usa .glb, .gltf, .obj o .tscn): %s" % ruta)
 
     var padre_path := String(args.get("padre", "/root/VertilSandbox")).strip_edges()
     var padre: Node = bridge.call("_resolver_nodo", padre_path)
@@ -204,7 +207,7 @@ static func _t_asset_import_gltf(bridge: Node, args: Dictionary) -> Dictionary:
     if nombre != "":
         instancia.name = nombre
 
-    var stats := _collect_mesh_stats(instancia)
+    var stats := GodotBridgeUniversal.inspect_subtree_universal(instancia)
     var budget := int(args.get("budget_triangles", DEFAULT_TRIANGLE_BUDGET))
     if budget > 0 and int(stats.get("triangles", 0)) > budget:
         instancia.free()
@@ -213,14 +216,22 @@ static func _t_asset_import_gltf(bridge: Node, args: Dictionary) -> Dictionary:
             stats,
         )
 
-    if instancia is Node3D and args.has("position") and args.get("position") is Dictionary:
-        var pos_v = bridge.call("_a_variant", args.get("position"))
-        if pos_v is Vector3:
-            (instancia as Node3D).position = pos_v
     if instancia is Node3D and args.has("scale") and args.get("scale") is Dictionary:
         var scale_v = bridge.call("_a_variant", args.get("scale"))
         if scale_v is Vector3:
             (instancia as Node3D).scale = scale_v
+
+    var role := String(args.get("role", "prop")).strip_edges().to_lower()
+    if instancia is Node3D:
+        var n3 := instancia as Node3D
+        if args.has("position") and args.get("position") is Dictionary:
+            var pos_v = bridge.call("_a_variant", args.get("position"))
+            if pos_v is Vector3:
+                n3.position = pos_v
+        elif role != "terrain":
+            var dims := stats.get("dimensions", {}) as Dictionary
+            if bool(dims.get("has_bounds", false)):
+                n3.position.y -= float(dims.get("min_y", 0.0))
 
     padre.add_child(instancia)
     if not instancia.is_inside_tree():
@@ -233,6 +244,9 @@ static func _t_asset_import_gltf(bridge: Node, args: Dictionary) -> Dictionary:
         "meshes": stats.get("meshes", 0),
         "vertices": stats.get("vertices", 0),
         "triangles": stats.get("triangles", 0),
+        "dimensions": stats.get("dimensions", {}),
+        "skeletons": stats.get("skeletons", 0),
+        "animation_clips": stats.get("animation_clips", []),
         "within_budget": true,
         "budget_triangles": budget,
     }, true)
@@ -273,8 +287,26 @@ static func _t_asset_apply_pbr_maps(bridge: Node, args: Dictionary) -> Dictionar
         mat.roughness_texture = res_r["texture"]
         applied.append("roughness")
 
+    var metallic_path := String(args.get("metallic_path", "")).strip_edges()
+    if metallic_path != "":
+        var res_m := _load_image_from_path(_resolver_ruta_lectura(bridge, metallic_path), max_size)
+        if not bool(res_m.get("ok", false)):
+            return _err("Metallic map inválido: %s" % String(res_m.get("error", "")))
+        mat.metallic = 1.0
+        mat.metallic_texture = res_m["texture"]
+        applied.append("metallic")
+
+    var ao_path := String(args.get("ao_path", "")).strip_edges()
+    if ao_path != "":
+        var res_ao := _load_image_from_path(_resolver_ruta_lectura(bridge, ao_path), max_size)
+        if not bool(res_ao.get("ok", false)):
+            return _err("AO map inválido: %s" % String(res_ao.get("error", "")))
+        mat.ao_enabled = true
+        mat.ao_texture = res_ao["texture"]
+        applied.append("ao")
+
     if applied.is_empty():
-        return _err("Debes indicar al menos albedo_path, normal_path o roughness_path")
+        return _err("Debes indicar al menos un mapa PBR (albedo, normal, roughness, metallic o ao)")
 
     if args.has("uv_scale"):
         var uv := float(args.get("uv_scale", 1.0))

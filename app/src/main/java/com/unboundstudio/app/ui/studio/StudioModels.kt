@@ -124,12 +124,16 @@ data class StudioUiState(
     val assetLodOnly: Boolean = false,
     val assetResults: List<CatalogAsset> = emptyList(),
     val cachedAssets: List<CatalogAsset> = emptyList(),
+    val assetManifest: List<com.unboundstudio.app.assets.ResourceManifestEntry> = emptyList(),
     val assetLicenses: List<AssetLicenseRecord> = emptyList(),
     val assetSearching: Boolean = false,
     val assetDownloadingIds: Set<String> = emptySet(),
     val assetStoreError: String? = null,
     val assetStoreStatus: String? = null,
     val selectedAssetForDetail: CatalogAsset? = null,
+    val selectedTargetNodeForAsset: String? = null,
+    val audioPreviewPlayingId: String? = null,
+    val exportStatus: String? = null,
 ) {
     val activeProject: StudioProject?
         get() = projects.firstOrNull { it.id == activeProjectId }

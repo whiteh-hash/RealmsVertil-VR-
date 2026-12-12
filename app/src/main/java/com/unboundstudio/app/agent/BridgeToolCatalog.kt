@@ -4,13 +4,13 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Catálogo tipado de las 73 herramientas (Capa 0 + Capa 1 + Fase 2 + Fase 3 + Fase 5 Assets) de GodotBridge (PUENTE.md v1.3):
+ * Catálogo tipado de las 80 herramientas (Capa 0 + Capa 1 + Fase 2 + Fase 3 + Fase 5 Universal Assets) de GodotBridge (PUENTE.md v1.4):
  * - Capa 0: 24 genéricos de reflexión + ping + studio_camera_control (26)
  * - Capa 1 (§3.1): 11 compuestos universales sobre los 6 Servicios Base
  * - Capa 1 (§3.2): 5 bloques Opt-In
  * - Fase 2 (§4): 14 herramientas de presentación, shaders, PBR, animación y audio 2D/3D
  * - Fase 3 (§4): 8 herramientas de streaming, biomas, MultiMesh, occluders e impostores
- * - Fase 5 Bloque B: 9 herramientas de Tienda CC0, glTF, mapas PBR, HDRI y manifiesto de licencias
+ * - Fase 5 Universal Assets: 16 herramientas de Tienda CC0, glTF/OBJ/FBX, PBR, Shaders, Terrenos, Audio, Fuentes y Exportación
  */
 object BridgeToolCatalog {
 
@@ -120,19 +120,28 @@ object BridgeToolCatalog {
             )
         }
         if (lower.contains("asset") || lower.contains("modelo") || lower.contains("gltf") ||
-            lower.contains("glb") || lower.contains("textura") || lower.contains("hdri") ||
-            lower.contains("cielo") || lower.contains("pbr") || lower.contains("poly haven") ||
-            lower.contains("ambientcg") || lower.contains("cc0") || lower.contains("coleccion") ||
-            lower.contains("colección")
+            lower.contains("glb") || lower.contains("obj") || lower.contains("fbx") ||
+            lower.contains("textura") || lower.contains("hdri") || lower.contains("cielo") ||
+            lower.contains("pbr") || lower.contains("poly haven") || lower.contains("ambientcg") ||
+            lower.contains("cc0") || lower.contains("coleccion") || lower.contains("colección") ||
+            lower.contains("heightmap") || lower.contains("terreno") || lower.contains("rig") ||
+            lower.contains("skeleton") || lower.contains("fuente") || lower.contains("font") ||
+            lower.contains("export")
         ) {
             triggeredNames.addAll(
                 listOf(
                     "asset_search",
                     "asset_resolve",
+                    "asset_classify_and_inspect",
+                    "asset_import_universal",
                     "asset_import_gltf",
+                    "asset_import_heightmap",
+                    "asset_preview_material_or_shader",
                     "asset_apply_pbr_maps",
                     "asset_apply_hdri",
-                    "asset_validate_budget",
+                    "asset_import_audio",
+                    "asset_import_font",
+                    "asset_export_resource",
                     "store_cache_list",
                 ),
             )
@@ -300,16 +309,23 @@ object BridgeToolCatalog {
         tool("pool_configure", "fase3", "Crea y pre-calienta un pool reutilizable UnboundNodePool.", obj("padre" to strProp("Padre"), "nombre" to strProp("Nombre"), "node_class" to strProp("Clase de nodo"), "prewarm" to intProp("Instancias iniciales"), "max_capacity" to intProp("Capacidad máxima")), req("padre")),
         tool("entity_density_define", "fase3", "Define presupuesto de densidad por chunk para entidades o props.", obj("streamer" to strProp("Ruta UnboundWorldStreaming"), "category" to strProp("Categoría"), "per_chunk_max" to intProp("Máximo por chunk"), "total_cap" to intProp("Tope global"), "min_spacing" to numProp("Espaciado mínimo")), req("category")),
 
-        // --- Fase 5 Bloque B: Assets CC0, glTF, PBR, HDRI & Licencias (9) ---
-        tool("asset_search", "fase5_assets", "Busca assets CC0 en Poly Haven, ambientCG y la colección local.", obj("consulta" to strProp("Término de búsqueda"), "tipo" to strProp("all|model|material|hdri"), "fuente" to strProp("all|polyhaven|ambientcg"), "lod_only" to boolProp("Filtrar modelos con LODs"))),
-        tool("asset_info", "fase5_assets", "Consulta metadatos, licencia y archivos disponibles de un asset CC0.", obj("id" to strProp("ID del asset, ej. polyhaven:wooden_table_01")), req("id")),
-        tool("asset_resolve", "fase5_assets", "Descarga, valida licencia CC0/CC-BY y guarda en caché user://unbound/assets/.", obj("id" to strProp("ID del asset CC0")), req("id")),
-        tool("asset_import_gltf", "fase5_assets", "Importa un modelo .glb/.gltf/.tscn en tiempo real validando presupuesto móvil de triángulos.", obj("ruta" to strProp("Ruta user://unbound/assets/... o res://..."), "padre" to strProp("Padre, por defecto /root/VertilSandbox"), "nombre" to strProp("Nombre del nodo"), "budget_triangles" to intProp("Límite de triángulos (25000)"), "position" to objProp("Vector3 opcional")), req("ruta")),
-        tool("asset_apply_pbr_maps", "fase5_assets", "Aplica mapas PBR (albedo/normal/roughness) en caché a un nodo 3D con límite de resolución.", obj("nodo" to strProp("Ruta del nodo 3D"), "albedo_path" to strProp("Ruta mapa albedo"), "normal_path" to strProp("Ruta mapa normal opcional"), "roughness_path" to strProp("Ruta mapa roughness opcional"), "max_texture_size" to intProp("1024 o 2048")), req("nodo")),
+        // --- Fase 5 Bloque B + Sistema Universal: Assets CC0, glTF/OBJ/FBX, PBR, Shaders, Terrenos, Animación, Audio, Fuentes y Exportación ---
+        tool("asset_search", "fase5_assets", "Busca assets CC0 en Poly Haven, ambientCG, Shaders & Mundo curado y la colección local.", obj("consulta" to strProp("Término de búsqueda"), "tipo" to strProp("all|model|material|hdri|shader|terrain|animation|audio_other"), "fuente" to strProp("all|polyhaven|ambientcg|vertil_fx"), "lod_only" to boolProp("Filtrar modelos con LODs"))),
+        tool("asset_info", "fase5_assets", "Consulta metadatos, licencia y archivos disponibles de un asset.", obj("id" to strProp("ID del asset")), req("id")),
+        tool("asset_resolve", "fase5_assets", "Descarga o materializa recurso CC0/CC-BY y guarda en caché user://unbound/assets/.", obj("id" to strProp("ID del asset")), req("id")),
+        tool("asset_classify_and_inspect", "fase5_assets", "Clasifica archivo o subárbol vivo y extrae dimensiones AABB, triángulos, Skeleton3D, clips de animación, uniforms de shader y compatibilidad.", obj("ruta" to strProp("Ruta del recurso"), "nodo" to strProp("O ruta de nodo vivo"))),
+        tool("asset_import_universal", "fase5_assets", "Importa .glb/.gltf/.obj/.tscn (y .fbx si FBXDocument está compilado) ajustando base al suelo salvo role='terrain' y activando animaciones.", obj("ruta" to strProp("Ruta del recurso"), "padre" to strProp("Padre, por defecto /root/VertilSandbox"), "nombre" to strProp("Nombre del nodo"), "role" to strProp("prop|terrain|character"), "budget_triangles" to intProp("Límite móvil"), "position" to objProp("Vector3 opcional"), "scale" to objProp("Vector3 opcional"), "autoplay_animations" to boolProp("Reproducir animación inicial")), req("ruta")),
+        tool("asset_import_gltf", "fase5_assets", "Importa un modelo .glb/.gltf/.obj/.tscn en tiempo real validando presupuesto móvil de triángulos.", obj("ruta" to strProp("Ruta user://unbound/assets/... o res://..."), "padre" to strProp("Padre, por defecto /root/VertilSandbox"), "nombre" to strProp("Nombre del nodo"), "role" to strProp("prop|terrain"), "budget_triangles" to intProp("Límite de triángulos (25000)"), "position" to objProp("Vector3 opcional")), req("ruta")),
+        tool("asset_import_heightmap", "fase5_assets", "Convierte un heightmap (.png/.jpg/.hdr/.exr) en malla de terreno 3D + colisión trimesh cruzando Y=0 naturalmente.", obj("ruta" to strProp("Ruta de la imagen heightmap"), "padre" to strProp("Padre, por defecto /root/VertilSandbox"), "nombre" to strProp("Nombre del terreno"), "subdivisions" to intProp("Subdivisiones 8..96"), "size_xz" to numProp("Tamaño horizontal en metros"), "height_scale" to numProp("Amplitud vertical en metros"), "sea_level" to numProp("Nivel de corte Y=0 (0..1)")), req("ruta")),
+        tool("asset_preview_material_or_shader", "fase5_assets", "Previsualiza un material PBR o .gdshader en una esfera de prueba o lo aplica a un nodo objetivo (o cielo WorldEnvironment si shader_type sky).", obj("shader_path" to strProp("Ruta .gdshader opcional"), "shader_code" to strProp("Código GDScript shader opcional"), "target_node" to strProp("Nodo objetivo opcional"), "padre" to strProp("Padre por defecto /root/VertilSandbox"), "nombre" to strProp("Nombre del escenario de prueba"), "uniforms" to objProp("Uniforms clave->valor"), "albedo_path" to strProp("Mapa albedo opcional"), "normal_path" to strProp("Mapa normal opcional"), "roughness_path" to strProp("Mapa roughness opcional"), "metallic_path" to strProp("Mapa metallic opcional"), "ao_path" to strProp("Mapa AO opcional"), "max_texture_size" to intProp("1024 o 2048"))),
+        tool("asset_apply_pbr_maps", "fase5_assets", "Aplica mapas PBR (albedo/normal/roughness/metallic/ao) en caché a un nodo 3D con límite de resolución.", obj("nodo" to strProp("Ruta del nodo 3D"), "albedo_path" to strProp("Ruta mapa albedo"), "normal_path" to strProp("Ruta mapa normal opcional"), "roughness_path" to strProp("Ruta mapa roughness opcional"), "metallic_path" to strProp("Ruta mapa metallic opcional"), "ao_path" to strProp("Ruta mapa AO opcional"), "max_texture_size" to intProp("1024 o 2048")), req("nodo")),
         tool("asset_apply_hdri", "fase5_assets", "Configura WorldEnvironment con cielo HDRI PanoramaSkyMaterial y tonemap ACES.", obj("ruta" to strProp("Ruta .hdr/.exr/.jpg"), "padre" to strProp("Padre, por defecto /root/VertilSandbox"), "nombre" to strProp("Nombre WorldEnvironment"), "max_texture_size" to intProp("1024 o 2048")), req("ruta")),
+        tool("asset_import_audio", "fase5_assets", "Carga .wav/.ogg/.mp3 en AudioStreamPlayer global/2D/3D sobre buses de AudioService sin crear geometría falsa.", obj("ruta" to strProp("Ruta audio .wav/.ogg/.mp3"), "padre" to strProp("Padre por defecto /root/VertilSandbox"), "nombre" to strProp("Nombre del reproductor"), "dimension" to strProp("global|2d|3d"), "bus" to strProp("SFX|Music|UI"), "autoplay_now" to boolProp("Reproducir inmediatamente")), req("ruta")),
+        tool("asset_import_font", "fase5_assets", "Carga fuente dinámica .ttf/.otf mediante FontFile y opcionalmente la aplica a un Label/Label3D/Button.", obj("ruta" to strProp("Ruta .ttf/.otf"), "target_node" to strProp("Nodo Label/Label3D/Control opcional")), req("ruta")),
+        tool("asset_export_resource", "fase5_assets", "Exporta un nodo/escena a .glb/.gltf (GLTFDocument), .tscn (PackedScene) u .obj+.mtl, informando qué rasgos se conservan o pierden.", obj("formato" to strProp("glb|gltf|tscn|obj"), "nodo" to strProp("Ruta del nodo a exportar"), "ruta_salida" to strProp("Ruta salida user://unbound/exports/...")), req("formato")),
         tool("asset_validate_budget", "fase5_assets", "Valida triángulos, vértices y materiales contra presupuesto móvil sin mutar escena.", obj("ruta" to strProp("Ruta .glb/.gltf/.tscn"), "nodo" to strProp("O ruta de nodo vivo"), "budget_triangles" to intProp("Presupuesto máximo"))),
-        tool("asset_register_license", "fase5_assets", "Registra atribución CC0/CC-BY en el manifiesto persistente de licencias.", obj("id" to strProp("ID"), "title" to strProp("Título"), "source" to strProp("polyhaven|ambientcg"), "author" to strProp("Autor"), "license" to strProp("CC0|CC-BY"), "godot_path" to strProp("Ruta Godot")), req("id", "license")),
-        tool("store_cache_list", "fase5_assets", "Lista assets cacheados localmente y licencias registradas.", obj()),
+        tool("asset_register_license", "fase5_assets", "Registra atribución CC0/CC-BY en el manifiesto persistente de licencias.", obj("id" to strProp("ID"), "title" to strProp("Título"), "source" to strProp("polyhaven|ambientcg|vertil_fx|collection"), "author" to strProp("Autor"), "license" to strProp("CC0|CC-BY"), "godot_path" to strProp("Ruta Godot")), req("id", "license")),
+        tool("store_cache_list", "fase5_assets", "Lista assets cacheados, licencias y manifiesto universal de recursos.", obj()),
     )
 
     private fun tool(

@@ -24,7 +24,8 @@ static func handles(herramienta: String) -> bool:
         or GodotBridgeFase2Visual.handles(herramienta) \
         or GodotBridgeFase2Media.handles(herramienta) \
         or GodotBridgeFase3World.handles(herramienta) \
-        or GodotBridgeAssets.handles(herramienta)
+        or GodotBridgeAssets.handles(herramienta) \
+        or GodotBridgeUniversal.handles(herramienta)
 
 
 ## Retorna: { "handled": bool, "ok": bool, "error": Variant, "evidencia": Variant, "mutated": bool, "settings_mutated": bool }
@@ -40,6 +41,8 @@ static func dispatch(bridge: Node, herramienta: String, args: Dictionary) -> Dic
         return GodotBridgeFase3World.dispatch(bridge, herramienta, args)
     if GodotBridgeAssets.handles(herramienta):
         return GodotBridgeAssets.dispatch(bridge, herramienta, args)
+    if GodotBridgeUniversal.handles(herramienta):
+        return GodotBridgeUniversal.dispatch(bridge, herramienta, args)
 
     var core: Node = bridge.get_tree().root.get_node_or_null(NodePath("UnboundCore"))
     if core == null:

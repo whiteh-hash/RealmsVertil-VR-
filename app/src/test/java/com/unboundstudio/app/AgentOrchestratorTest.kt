@@ -104,8 +104,8 @@ class AgentOrchestratorTest {
     }
 
     @Test
-    fun tool_catalog_covers_all_73_tools_and_auto_scope_bounds_selection() {
-        assertEquals(73, BridgeToolCatalog.allTools.size)
+    fun tool_catalog_covers_all_80_tools_and_auto_scope_bounds_selection() {
+        assertEquals(80, BridgeToolCatalog.allTools.size)
         val autoWorldTools = BridgeToolCatalog.selectTools("Crea un mundo streaming con biomas", AgentToolScope.AUTO)
         assertTrue(autoWorldTools.size in 20..34)
         assertTrue(autoWorldTools.any { it.name == "chunk_stream_configure" })
@@ -115,9 +115,10 @@ class AgentOrchestratorTest {
         val autoAssetTools = BridgeToolCatalog.selectTools("Importa modelo gltf con cielo hdri", AgentToolScope.AUTO)
         assertTrue(autoAssetTools.size in 20..34)
         assertTrue(autoAssetTools.any { it.name == "asset_import_gltf" })
+        assertTrue(autoAssetTools.any { it.name == "asset_import_universal" })
         assertTrue(autoAssetTools.any { it.name == "asset_apply_hdri" })
 
-        assertEquals(73, BridgeToolCatalog.selectTools("cualquiera", AgentToolScope.ALL_62).size)
+        assertEquals(80, BridgeToolCatalog.selectTools("cualquiera", AgentToolScope.ALL_62).size)
     }
 
     @Test

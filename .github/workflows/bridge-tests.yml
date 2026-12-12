@@ -128,6 +128,15 @@ jobs:
             echo "::error::La suite de Fase 5 Assets falló"; exit 1
           fi
 
+      - name: Suite Universal de Assets (Categorías A-G, Shaders, Terrenos, Audio y Exportación)
+        run: |
+          "$GODOT_DIR/godot_editor" --headless --path runtime-godot \
+            res://tests/test_universal_assets.tscn | tee salida_universal_assets.txt
+          grep -q "REPORTE_UNIVERSAL_ASSETS_JSON" salida_universal_assets.txt
+          if ! grep -qE "SUITE_UNIVERSAL_ASSETS: [0-9]+ pruebas, 0 fallos" salida_universal_assets.txt; then
+            echo "::error::La suite Universal de Assets falló"; exit 1
+          fi
+
       - name: Caso de validación — endless runner de cubos vía Capa 0
         run: |
           "$GODOT_DIR/godot_editor" --headless --path runtime-godot \
@@ -151,5 +160,6 @@ jobs:
             salida_agnostic.txt
             salida_studio_viewport.txt
             salida_fase5_assets.txt
+            salida_universal_assets.txt
             salida_builder.txt
             runtime-godot/generado/

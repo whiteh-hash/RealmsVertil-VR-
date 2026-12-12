@@ -1,5 +1,6 @@
 package com.unboundstudio.app.ui.studio
 
+import android.media.MediaPlayer
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -14,9 +15,16 @@ import com.unboundstudio.app.assets.AgentAssetBridgeGateway
 import com.unboundstudio.app.assets.AssetCacheRepository
 import com.unboundstudio.app.assets.AssetKind
 import com.unboundstudio.app.assets.AssetLicensePolicy
+import com.unboundstudio.app.assets.AssetPreviewRenderer
 import com.unboundstudio.app.assets.AssetSource
 import com.unboundstudio.app.assets.AssetStoreClient
 import com.unboundstudio.app.assets.CatalogAsset
+import com.unboundstudio.app.assets.CuratedMarketplaceCatalog
+import com.unboundstudio.app.assets.ImportStatus
+import com.unboundstudio.app.assets.ResourceCategory
+import com.unboundstudio.app.assets.ResourceDimensions
+import com.unboundstudio.app.assets.ResourceManifestEntry
+import com.unboundstudio.app.assets.ResourceSubtype
 import com.unboundstudio.app.bridge.BridgeGateway
 import com.unboundstudio.app.bridge.GodotBridgeClient
 import com.unboundstudio.app.projects.DesignDocument
@@ -26,6 +34,7 @@ import com.unboundstudio.app.projects.ProjectCheckpoint
 import com.unboundstudio.app.projects.ProjectJournal
 import com.unboundstudio.app.projects.ProjectRepository
 import com.unboundstudio.app.projects.StudioProject
+import java.io.File
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -56,11 +65,18 @@ class StudioViewModel(
     private var lastLiveRefreshMs = 0L
     private var resumeCheckDone = false
 
+    private var audioPreviewPlayer: MediaPlayer? = null
+
     init {
         observarConfigLlm()
         observarProyectos()
         observarAssetsCacheados()
         esperarArranqueYConectar()
+    }
+
+    override fun onCleared() {
+        detenerAudioLocal()
+        super.onCleared()
     }
 
     private fun observarAssetsCacheados() {
@@ -77,6 +93,8 @@ class StudioViewModel(
                                 godotEntryPath = c.godotEntryPath,
                                 godotPbrMaps = c.godotPbrMaps,
                                 cachedSizeBytes = c.cachedSizeBytes,
+                                localPreviewPath = c.localPreviewPath.ifBlank { item.localPreviewPath },
+                                previewSource = if (c.localPreviewPath.isNotBlank()) c.previewSource else item.previewSource,
                             )
                         } ?: item
                     }
@@ -87,6 +105,11 @@ class StudioViewModel(
         viewModelScope.launch {
             cache.licenseRecordsFlow.collect { licenses ->
                 _uiState.update { it.copy(assetLicenses = licenses) }
+            }
+        }
+        viewModelScope.launch {
+            cache.manifestFlow.collect { manifest ->
+                _uiState.update { it.copy(assetManifest = manifest) }
             }
         }
     }
@@ -1634,12 +1657,18 @@ class StudioViewModel(
         "resource_save" -> "Guardando escena"
         "asset_search", "asset_info" -> "Buscando assets CC0"
         "asset_resolve" -> "Descargando asset CC0"
-        "asset_import_gltf" -> "Importando modelo glTF"
+        "asset_classify_and_inspect" -> "Clasificando e inspeccionando recurso"
+        "asset_import_universal", "asset_import_gltf" -> "Importando modelo/escena 3D"
+        "asset_import_heightmap" -> "Construyendo terreno desde heightmap"
+        "asset_preview_material_or_shader" -> "Previsualizando material/shader"
         "asset_apply_pbr_maps" -> "Aplicando texturas PBR"
         "asset_apply_hdri" -> "Configurando cielo HDRI"
+        "asset_import_audio" -> "Cargando audio en AudioService"
+        "asset_import_font" -> "Cargando tipografía dinámica"
+        "asset_export_resource" -> "Exportando recurso"
         "asset_validate_budget" -> "Validando presupuesto móvil"
         "asset_register_license" -> "Registrando licencia CC0"
-        "store_cache_list" -> "Consultando caché local"
+        "store_cache_list" -> "Consultando caché y manifiesto"
         else -> toolName
     }
 
@@ -1658,13 +1687,16 @@ class StudioViewModel(
         "chunk_stream_configure",
         "camera_rig_attach",
         "asset_import_gltf",
+        "asset_import_universal",
+        "asset_import_heightmap",
+        "asset_preview_material_or_shader",
         "asset_apply_pbr_maps",
         "asset_apply_hdri",
         "game_run",
         "game_stop",
     )
 
-    // --- Tienda de Assets CC0 (Fase 5 Bloque B) ---
+    // --- Sistema Universal de Assets & Marketplace Visual (Fase 5 Bloque B+) ---
 
     fun setAssetSource(source: AssetSource) {
         _uiState.update { it.copy(assetSource = source, assetStoreError = null) }
@@ -1692,11 +1724,16 @@ class StudioViewModel(
     }
 
     fun abrirDetalleAsset(asset: CatalogAsset) {
-        _uiState.update { it.copy(selectedAssetForDetail = asset) }
+        _uiState.update { it.copy(selectedAssetForDetail = asset, exportStatus = null) }
     }
 
     fun cerrarDetalleAsset() {
-        _uiState.update { it.copy(selectedAssetForDetail = null) }
+        detenerAudioLocal()
+        _uiState.update { it.copy(selectedAssetForDetail = null, exportStatus = null) }
+    }
+
+    fun seleccionarNodoDestinoParaAsset(nodePath: String?) {
+        _uiState.update { it.copy(selectedTargetNodeForAsset = nodePath) }
     }
 
     private fun createAssetAwareGateway(): AgentAssetBridgeGateway =
@@ -1748,6 +1785,26 @@ class StudioViewModel(
                         preferredResolution = preferredRes.uppercase(),
                         limit = 24,
                     )
+                    AssetSource.VERTIL_CURATED -> {
+                        val cache = assetCacheStore
+                        val previewDir = cache?.previewDirectory()
+                        val raw = CuratedMarketplaceCatalog.search(query = query, kind = kind)
+                        val enriched = if (previewDir != null && cache != null) {
+                            raw.map { item ->
+                                val outPng = File(previewDir, "${item.safeFolderName()}.png")
+                                val cachedFile = cache.resolveGodotPathToFile(item.godotEntryPath)
+                                val (renderedFile, previewSrc) = AssetPreviewRenderer.ensurePreviewPng(item, cachedFile, outPng)
+                                if (renderedFile != null) {
+                                    item.copy(localPreviewPath = renderedFile.absolutePath, previewSource = previewSrc)
+                                } else {
+                                    item
+                                }
+                            }
+                        } else {
+                            raw
+                        }
+                        Result.success(enriched)
+                    }
                     AssetSource.COLLECTION -> Result.success(state.cachedAssets)
                 }
             }
@@ -1761,6 +1818,8 @@ class StudioViewModel(
                             godotEntryPath = c.godotEntryPath,
                             godotPbrMaps = c.godotPbrMaps,
                             cachedSizeBytes = c.cachedSizeBytes,
+                            localPreviewPath = c.localPreviewPath.ifBlank { item.localPreviewPath },
+                            previewSource = if (c.localPreviewPath.isNotBlank()) c.previewSource else item.previewSource,
                         )
                     } ?: item
                 }
@@ -1772,7 +1831,7 @@ class StudioViewModel(
                         assetStoreStatus = if (merged.isEmpty()) {
                             "Sin resultados en ${source.label} para \"$query\"."
                         } else {
-                            "${merged.size} assets CC0 en ${source.label}"
+                            "${merged.size} recursos en ${source.label}"
                         },
                     )
                 }
@@ -1788,7 +1847,13 @@ class StudioViewModel(
         }
     }
 
-    fun descargarAsset(asset: CatalogAsset, attachToActiveProject: Boolean = false, importIntoScene: Boolean = false) {
+    fun descargarAsset(
+        asset: CatalogAsset,
+        attachToActiveProject: Boolean = false,
+        importIntoScene: Boolean = false,
+        targetNodePath: String? = null,
+        previewStageOnly: Boolean = false,
+    ) {
         if (_uiState.value.assetDownloadingIds.contains(asset.id)) return
         if (!AssetLicensePolicy.isAllowed(asset.license)) {
             _uiState.update { it.copy(assetStoreError = "Licencia no permitida: ${asset.license}") }
@@ -1801,7 +1866,7 @@ class StudioViewModel(
             it.copy(
                 assetDownloadingIds = it.assetDownloadingIds + asset.id,
                 assetStoreError = null,
-                assetStoreStatus = "Descargando ${asset.title} (${asset.license})…",
+                assetStoreStatus = "Preparando ${asset.title} (${asset.license})…",
             )
         }
 
@@ -1813,6 +1878,10 @@ class StudioViewModel(
                     }
                     val savedAsset = if (alreadyCached != null) {
                         alreadyCached
+                    } else if (asset.source == AssetSource.VERTIL_CURATED) {
+                        val destDir = cache?.assetDirectoryFor(asset)
+                            ?: error("Almacenamiento de caché no disponible")
+                        CuratedMarketplaceCatalog.materializeCuratedAsset(asset, destDir, cache.previewDirectory())
                     } else {
                         val files = when {
                             asset.downloadFiles.isNotEmpty() -> asset.downloadFiles
@@ -1853,8 +1922,17 @@ class StudioViewModel(
                                 .put("url", savedAsset.sourceUrl)
                                 .put("godot_path", savedAsset.godotEntryPath),
                         )
+                        if (savedAsset.godotEntryPath.isNotBlank()) {
+                            val inspectResp = cliente.llamar(
+                                "asset_classify_and_inspect",
+                                JSONObject().put("ruta", savedAsset.godotEntryPath),
+                            )
+                            if (inspectResp.ok && inspectResp.evidencia != null && cache != null) {
+                                actualizarManifiestoConEvidencia(savedAsset.id, inspectResp.evidencia, ImportStatus.DOWNLOADED)
+                            }
+                        }
                     }
-                    savedAsset
+                    cache?.cachedAssetsFlow?.value?.firstOrNull { it.id == savedAsset.id } ?: savedAsset
                 }
             }
 
@@ -1872,7 +1950,7 @@ class StudioViewModel(
                     )
                 }
                 if (importIntoScene && _uiState.value.motorConectado) {
-                    importarAssetEnEscena(savedAsset)
+                    importarAssetEnEscena(savedAsset, targetNodePath = targetNodePath, previewStageOnly = previewStageOnly)
                 }
             }.onFailure { err ->
                 _uiState.update {
@@ -1906,18 +1984,33 @@ class StudioViewModel(
         }
     }
 
-    fun importarAssetEnEscena(asset: CatalogAsset) {
+    fun importarAssetEnEscena(
+        asset: CatalogAsset,
+        targetNodePath: String? = null,
+        previewStageOnly: Boolean = false,
+    ) {
         if (!_uiState.value.motorConectado) {
-            _uiState.update { it.copy(assetStoreError = "Conecta el motor Godot primero para importar en 3D.") }
+            _uiState.update { it.copy(assetStoreError = "Conecta el motor Godot primero para usar este recurso.") }
             return
         }
-        if (!asset.isCached || (asset.godotEntryPath.isBlank() && asset.godotPbrMaps.isEmpty())) {
-            descargarAsset(asset, attachToActiveProject = true, importIntoScene = true)
+        if (!asset.isCached || (asset.godotEntryPath.isBlank() && asset.godotPbrMaps.isEmpty() && asset.shaderCode.isBlank())) {
+            descargarAsset(
+                asset = asset,
+                attachToActiveProject = true,
+                importIntoScene = true,
+                targetNodePath = targetNodePath,
+                previewStageOnly = previewStageOnly,
+            )
             return
         }
 
         val maxTex = if (_uiState.value.qualityProfile == "high") 2048 else 1024
+        val effectiveTarget = targetNodePath ?: _uiState.value.selectedTargetNodeForAsset
+            ?: _uiState.value.selectedNode?.takeIf { it.is3D }?.ruta
+        val ext = asset.godotEntryPath.substringAfterLast('.', "").lowercase()
+
         viewModelScope.launch {
+            var switchesToViewport = true
             val resp = withContext(Dispatchers.IO) {
                 val ensureSandbox = _uiState.value.sceneNodes.any { it.ruta == "/root/VertilSandbox" || it.nombre == "VertilSandbox" }
                 if (!ensureSandbox) {
@@ -1926,18 +2019,30 @@ class StudioViewModel(
                         JSONObject().put("padre", "/root").put("clase", "Node3D").put("nombre", "VertilSandbox"),
                     )
                 }
-                when (asset.kind) {
-                    AssetKind.MODEL_3D, AssetKind.ALL -> {
-                        cliente.llamar(
-                            "asset_import_gltf",
-                            JSONObject()
-                                .put("ruta", asset.godotEntryPath)
-                                .put("padre", "/root/VertilSandbox")
-                                .put("nombre", asset.slug.take(24))
-                                .put("budget_triangles", 25000),
-                        )
+                when (asset.resourceCategory) {
+                    ResourceCategory.GEOMETRY_MODEL -> {
+                        if (ext == "obj" || ext == "fbx") {
+                            cliente.llamar(
+                                "asset_import_universal",
+                                JSONObject()
+                                    .put("ruta", asset.godotEntryPath)
+                                    .put("padre", "/root/VertilSandbox")
+                                    .put("nombre", asset.slug.take(24))
+                                    .put("role", if (asset.resourceSubtype == ResourceSubtype.TERRAIN_MESH) "terrain" else "prop")
+                                    .put("budget_triangles", 25000),
+                            )
+                        } else {
+                            cliente.llamar(
+                                "asset_import_gltf",
+                                JSONObject()
+                                    .put("ruta", asset.godotEntryPath)
+                                    .put("padre", "/root/VertilSandbox")
+                                    .put("nombre", asset.slug.take(24))
+                                    .put("budget_triangles", 25000),
+                            )
+                        }
                     }
-                    AssetKind.HDRI_SKY -> {
+                    ResourceCategory.ENVIRONMENT -> {
                         cliente.llamar(
                             "asset_apply_hdri",
                             JSONObject()
@@ -1947,34 +2052,115 @@ class StudioViewModel(
                                 .put("max_texture_size", maxTex),
                         )
                     }
-                    AssetKind.PBR_MATERIAL -> {
-                        val previewMeshName = "PBR_${asset.slug.take(18)}"
-                        val previewPath = "/root/VertilSandbox/$previewMeshName"
-                        cliente.llamar(
-                            "node_create",
-                            JSONObject()
+                    ResourceCategory.MATERIAL_TEXTURE -> {
+                        if (!previewStageOnly && !effectiveTarget.isNullOrBlank()) {
+                            val mapsArgs = JSONObject()
+                                .put("nodo", effectiveTarget)
+                                .put("max_texture_size", maxTex)
+                            populatePbrMapsJson(mapsArgs, asset)
+                            cliente.llamar("asset_apply_pbr_maps", mapsArgs)
+                        } else {
+                            val stageArgs = JSONObject()
                                 .put("padre", "/root/VertilSandbox")
-                                .put("clase", "CSGBox3D")
-                                .put("nombre", previewMeshName),
-                        )
-                        cliente.llamar(
-                            "node_set_property",
-                            JSONObject().put("ruta", previewPath).put("propiedad", "size").put("valor", vec3(2.0, 2.0, 2.0)),
-                        )
-                        cliente.llamar(
-                            "node_set_property",
-                            JSONObject().put("ruta", previewPath).put("propiedad", "position").put("valor", vec3(0.0, 1.0, 0.0)),
-                        )
-                        val mapsArgs = JSONObject()
-                            .put("nodo", previewPath)
-                            .put("max_texture_size", maxTex)
-                        asset.godotPbrMaps["albedo"]?.let { mapsArgs.put("albedo_path", it) }
-                        asset.godotPbrMaps["normal"]?.let { mapsArgs.put("normal_path", it) }
-                        asset.godotPbrMaps["roughness"]?.let { mapsArgs.put("roughness_path", it) }
-                        if (!mapsArgs.has("albedo_path") && asset.godotEntryPath.isNotBlank()) {
-                            mapsArgs.put("albedo_path", asset.godotEntryPath)
+                                .put("nombre", "VertilMaterialStage")
+                                .put("max_texture_size", maxTex)
+                            populatePbrMapsJson(stageArgs, asset)
+                            cliente.llamar("asset_preview_material_or_shader", stageArgs)
                         }
-                        cliente.llamar("asset_apply_pbr_maps", mapsArgs)
+                    }
+                    ResourceCategory.SHADER -> {
+                        val shaderArgs = JSONObject()
+                            .put("padre", "/root/VertilSandbox")
+                            .put("nombre", if (asset.resourceSubtype == ResourceSubtype.SHADER_ENVIRONMENT) "ShaderSky_${asset.slug.take(14)}" else "VertilMaterialStage")
+                        if (asset.godotEntryPath.isNotBlank()) shaderArgs.put("shader_path", asset.godotEntryPath)
+                        if (asset.shaderCode.isNotBlank()) shaderArgs.put("shader_code", asset.shaderCode)
+                        if (!previewStageOnly && !effectiveTarget.isNullOrBlank()) {
+                            shaderArgs.put("target_node", effectiveTarget)
+                        }
+                        if (asset.shaderUniforms.isNotEmpty()) {
+                            val uObj = JSONObject()
+                            asset.shaderUniforms.forEach { (k, v) ->
+                                v.toDoubleOrNull()?.let { uObj.put(k, it) } ?: uObj.put(k, v)
+                            }
+                            shaderArgs.put("uniforms", uObj)
+                        }
+                        cliente.llamar("asset_preview_material_or_shader", shaderArgs)
+                    }
+                    ResourceCategory.TERRAIN -> {
+                        if (ext in setOf("png", "jpg", "jpeg", "hdr", "exr")) {
+                            cliente.llamar(
+                                "asset_import_heightmap",
+                                JSONObject()
+                                    .put("ruta", asset.godotEntryPath)
+                                    .put("padre", "/root/VertilSandbox")
+                                    .put("nombre", "Terrain_${asset.slug.take(16)}")
+                                    .put("subdivisions", 48)
+                                    .put("size_xz", 44.0)
+                                    .put("height_scale", 12.0)
+                                    .put("sea_level", 0.35),
+                            )
+                        } else {
+                            cliente.llamar(
+                                "asset_import_universal",
+                                JSONObject()
+                                    .put("ruta", asset.godotEntryPath)
+                                    .put("padre", "/root/VertilSandbox")
+                                    .put("nombre", "Terrain_${asset.slug.take(16)}")
+                                    .put("role", "terrain")
+                                    .put("budget_triangles", 40000),
+                            )
+                        }
+                    }
+                    ResourceCategory.ANIMATION -> {
+                        cliente.llamar(
+                            "asset_import_universal",
+                            JSONObject()
+                                .put("ruta", asset.godotEntryPath)
+                                .put("padre", "/root/VertilSandbox")
+                                .put("nombre", asset.slug.take(22))
+                                .put("role", "character")
+                                .put("autoplay_animations", true)
+                                .put("budget_triangles", 30000),
+                        )
+                    }
+                    ResourceCategory.AUDIO_OTHER -> {
+                        when (asset.resourceSubtype) {
+                            ResourceSubtype.AUDIO_STREAM -> {
+                                switchesToViewport = false
+                                cliente.llamar(
+                                    "asset_import_audio",
+                                    JSONObject()
+                                        .put("ruta", asset.godotEntryPath)
+                                        .put("padre", "/root/VertilSandbox")
+                                        .put("nombre", "Audio_${asset.slug.take(16)}")
+                                        .put("dimension", "global")
+                                        .put("bus", "SFX")
+                                        .put("autoplay_now", true),
+                                )
+                            }
+                            ResourceSubtype.FONT_DYNAMIC -> {
+                                switchesToViewport = !effectiveTarget.isNullOrBlank()
+                                cliente.llamar(
+                                    "asset_import_font",
+                                    JSONObject()
+                                        .put("ruta", asset.godotEntryPath)
+                                        .put("target_node", effectiveTarget.orEmpty()),
+                                )
+                            }
+                            ResourceSubtype.SCRIPT_GD -> {
+                                switchesToViewport = false
+                                cliente.llamar("script_compile", JSONObject().put("ruta", asset.godotEntryPath))
+                            }
+                            else -> {
+                                cliente.llamar(
+                                    "asset_import_universal",
+                                    JSONObject()
+                                        .put("ruta", asset.godotEntryPath)
+                                        .put("padre", "/root/VertilSandbox")
+                                        .put("nombre", asset.slug.take(22)),
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -1982,26 +2168,220 @@ class StudioViewModel(
             registrarLog(
                 herramienta = "asset_import_${asset.kind.id}",
                 ok = resp.ok,
-                resumen = if (resp.ok) "Importado ${asset.title} en /root/VertilSandbox" else (resp.error ?: "Error importando asset"),
+                resumen = if (resp.ok) "Aplicado ${asset.title} en Godot (${asset.resourceCategory.label})" else (resp.error ?: "Error importando recurso"),
                 latenciaMs = resp.latenciaMs,
             )
 
             if (resp.ok) {
+                if (resp.evidencia != null) {
+                    viewModelScope.launch(Dispatchers.IO) {
+                        actualizarManifiestoConEvidencia(asset.id, resp.evidencia, ImportStatus.IMPORTED_IN_ENGINE)
+                    }
+                }
                 _uiState.update {
                     it.copy(
-                        activeTab = StudioTab.ESTUDIO,
-                        assetStoreStatus = "Importado ${asset.title} en el Viewport 3D",
-                        lastPromptStatus = "Asset importado: ${asset.title}",
+                        activeTab = if (switchesToViewport) StudioTab.ESTUDIO else it.activeTab,
+                        assetStoreStatus = if (asset.resourceSubtype == ResourceSubtype.AUDIO_STREAM) {
+                            "Audio '${asset.title}' cargado en AudioService (bus SFX)"
+                        } else if (!previewStageOnly && !effectiveTarget.isNullOrBlank() && asset.resourceCategory in setOf(ResourceCategory.MATERIAL_TEXTURE, ResourceCategory.SHADER)) {
+                            "Aplicado '${asset.title}' sobre $effectiveTarget"
+                        } else {
+                            "Importado ${asset.title} en el Viewport 3D"
+                        },
+                        lastPromptStatus = "Recurso aplicado: ${asset.title}",
                     )
                 }
-                enfocarCamaraEstudio("/root/VertilSandbox")
-                refrescarArbolEscena()
+                if (switchesToViewport) {
+                    enfocarCamaraEstudio("/root/VertilSandbox")
+                    refrescarArbolEscena()
+                }
             } else {
                 _uiState.update {
-                    it.copy(assetStoreError = resp.error ?: "No se pudo importar ${asset.title} en Godot")
+                    it.copy(assetStoreError = resp.error ?: "No se pudo usar ${asset.title} en Godot")
                 }
             }
         }
+    }
+
+    fun importarArchivoLocal(fileName: String, bytes: ByteArray, roleHint: String = "") {
+        val cache = assetCacheStore ?: run {
+            _uiState.update { it.copy(assetStoreError = "Almacenamiento de caché no disponible") }
+            return
+        }
+        if (bytes.isEmpty()) {
+            _uiState.update { it.copy(assetStoreError = "El archivo seleccionado está vacío.") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(assetStoreStatus = "Clasificando e importando $fileName…", assetStoreError = null) }
+            val imported = withContext(Dispatchers.IO) {
+                val saved = cache.importLocalAssetBytes(
+                    fileName = fileName,
+                    bytes = bytes,
+                    roleHint = roleHint,
+                    attachedProjectId = _uiState.value.activeProjectId,
+                )
+                if (_uiState.value.motorConectado && saved.godotEntryPath.isNotBlank()) {
+                    val inspectResp = cliente.llamar("asset_classify_and_inspect", JSONObject().put("ruta", saved.godotEntryPath))
+                    if (inspectResp.ok && inspectResp.evidencia != null) {
+                        actualizarManifiestoConEvidencia(saved.id, inspectResp.evidencia, ImportStatus.DOWNLOADED)
+                    }
+                }
+                cache.cachedAssetsFlow.value.firstOrNull { it.id == saved.id } ?: saved
+            }
+            _uiState.update {
+                it.copy(
+                    assetSource = AssetSource.COLLECTION,
+                    selectedAssetForDetail = imported,
+                    assetStoreStatus = "${imported.title} clasificado como ${imported.resourceCategory.label} (${imported.resolution})",
+                )
+            }
+        }
+    }
+
+    fun exportarAsset(asset: CatalogAsset, formato: String) {
+        if (!_uiState.value.motorConectado) {
+            _uiState.update { it.copy(exportStatus = "Conecta el motor Godot para exportar recursos a disco.") }
+            return
+        }
+        val cleanFmt = formato.lowercase()
+        val exportPath = "user://unbound/exports/${asset.slug.take(24)}_${System.currentTimeMillis() % 10000}.$cleanFmt"
+        viewModelScope.launch {
+            _uiState.update { it.copy(exportStatus = "Exportando a .$cleanFmt…") }
+            val resp = withContext(Dispatchers.IO) {
+                val targetNode = _uiState.value.sceneNodes.firstOrNull {
+                    it.ruta.contains(asset.slug.take(14), ignoreCase = true)
+                }?.ruta ?: "/root/VertilSandbox"
+                cliente.llamar(
+                    "asset_export_resource",
+                    JSONObject()
+                        .put("formato", cleanFmt)
+                        .put("nodo", targetNode)
+                        .put("ruta_salida", exportPath),
+                )
+            }
+            registrarLog(
+                herramienta = "asset_export_resource",
+                ok = resp.ok,
+                resumen = if (resp.ok) "Exportado $cleanFmt -> $exportPath" else (resp.error ?: "Error exportando"),
+                latenciaMs = resp.latenciaMs,
+            )
+            val msg = if (resp.ok) {
+                val warns = resp.evidencia?.optJSONArray("warnings")?.let { arr ->
+                    (0 until arr.length()).mapNotNull { arr.optString(it).takeIf(String::isNotBlank) }
+                }.orEmpty()
+                buildString {
+                    append("Exportado: $exportPath")
+                    if (warns.isNotEmpty()) append(" · Aviso: ${warns.first()}")
+                }
+            } else {
+                resp.error ?: "No se pudo exportar como .$cleanFmt"
+            }
+            _uiState.update { it.copy(exportStatus = msg, assetStoreStatus = msg) }
+        }
+    }
+
+    fun previsualizarAudioLocal(asset: CatalogAsset) {
+        if (_uiState.value.audioPreviewPlayingId == asset.id) {
+            detenerAudioLocal()
+            return
+        }
+        detenerAudioLocal()
+        val cache = assetCacheStore
+        viewModelScope.launch {
+            val audioFile = withContext(Dispatchers.IO) {
+                val cached = _uiState.value.cachedAssets.firstOrNull { it.id == asset.id } ?: asset
+                val existingFile = cache?.resolveGodotPathToFile(cached.godotEntryPath)
+                if (existingFile != null) {
+                    existingFile
+                } else if (asset.source == AssetSource.VERTIL_CURATED && cache != null) {
+                    val destDir = cache.assetDirectoryFor(asset)
+                    val saved = CuratedMarketplaceCatalog.materializeCuratedAsset(asset, destDir, cache.previewDirectory())
+                    cache.saveCachedAsset(saved, _uiState.value.activeProjectId)
+                    cache.resolveGodotPathToFile(saved.godotEntryPath)
+                } else {
+                    null
+                }
+            }
+            if (audioFile == null || !audioFile.exists()) {
+                _uiState.update { it.copy(assetStoreError = "Descarga primero el audio para previsualizarlo.") }
+                return@launch
+            }
+            runCatching {
+                val player = MediaPlayer().apply {
+                    setDataSource(audioFile.absolutePath)
+                    setOnCompletionListener {
+                        _uiState.update { cur -> cur.copy(audioPreviewPlayingId = null) }
+                        detenerAudioLocal()
+                    }
+                    prepare()
+                    start()
+                }
+                audioPreviewPlayer = player
+                _uiState.update { it.copy(audioPreviewPlayingId = asset.id) }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        audioPreviewPlayingId = null,
+                        assetStoreStatus = "Archivo listo (${audioFile.name}); reproducción en dispositivo omitida: ${err.message}",
+                    )
+                }
+            }
+        }
+    }
+
+    fun detenerAudioLocal() {
+        runCatching {
+            audioPreviewPlayer?.stop()
+            audioPreviewPlayer?.release()
+        }
+        audioPreviewPlayer = null
+        _uiState.update { it.copy(audioPreviewPlayingId = null) }
+    }
+
+    private fun populatePbrMapsJson(target: JSONObject, asset: CatalogAsset) {
+        asset.godotPbrMaps["albedo"]?.let { target.put("albedo_path", it) }
+        asset.godotPbrMaps["normal"]?.let { target.put("normal_path", it) }
+        asset.godotPbrMaps["roughness"]?.let { target.put("roughness_path", it) }
+        asset.godotPbrMaps["metallic"]?.let { target.put("metallic_path", it) }
+        asset.godotPbrMaps["ao"]?.let { target.put("ao_path", it) }
+        if (!target.has("albedo_path") && asset.godotEntryPath.isNotBlank()) {
+            target.put("albedo_path", asset.godotEntryPath)
+        }
+    }
+
+    private suspend fun actualizarManifiestoConEvidencia(
+        assetId: String,
+        ev: JSONObject,
+        status: ImportStatus,
+    ) {
+        val cache = assetCacheStore ?: return
+        val existing = cache.manifestFlow.value.firstOrNull { it.id == assetId } ?: return
+        val dimsObj = ev.optJSONObject("dimensions")
+        val dims = if (dimsObj != null) {
+            ResourceDimensions(
+                widthMeters = dimsObj.optDouble("width_m", existing.dimensions.widthMeters.toDouble()).toFloat(),
+                heightMeters = dimsObj.optDouble("height_m", existing.dimensions.heightMeters.toDouble()).toFloat(),
+                depthMeters = dimsObj.optDouble("depth_m", existing.dimensions.depthMeters.toDouble()).toFloat(),
+                minY = dimsObj.optDouble("min_y", existing.dimensions.minY.toDouble()).toFloat(),
+                pixelWidth = dimsObj.optInt("pixel_width", existing.dimensions.pixelWidth),
+                pixelHeight = dimsObj.optInt("pixel_height", existing.dimensions.pixelHeight),
+            )
+        } else {
+            existing.dimensions
+        }
+        val mats = ev.optJSONArray("associated_materials")?.let { arr ->
+            (0 until arr.length()).mapNotNull { arr.optString(it).takeIf(String::isNotBlank) }
+        } ?: existing.associatedMaterials
+        val updated = existing.copy(
+            dimensions = dims,
+            associatedMaterials = mats,
+            importStatus = status,
+            importSupported = ev.optBoolean("import_supported", existing.importSupported),
+            compatibilityNote = ev.optString("note", existing.compatibilityNote),
+            updatedAtMs = System.currentTimeMillis(),
+        )
+        cache.updateManifestEntry(updated)
     }
 
     fun alternarFavoritoAsset(assetId: String) {

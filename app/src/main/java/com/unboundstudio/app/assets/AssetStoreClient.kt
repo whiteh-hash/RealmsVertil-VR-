@@ -62,11 +62,14 @@ class AssetStoreClient(
         limit: Int = 24,
         forceRefresh: Boolean = false,
     ): Result<List<CatalogAsset>> = runCatching {
+        if (kind in setOf(AssetKind.SHADER, AssetKind.TERRAIN, AssetKind.ANIMATION, AssetKind.AUDIO_OTHER)) {
+            return@runCatching emptyList()
+        }
         val typeParam = when (kind) {
             AssetKind.MODEL_3D -> "models"
             AssetKind.PBR_MATERIAL -> "textures"
             AssetKind.HDRI_SKY -> "hdris"
-            AssetKind.ALL -> "models,textures,hdris"
+            else -> "models,textures,hdris"
         }
         val bodyText = if (!forceRefresh && polyHavenCatalogCache.containsKey(typeParam)) {
             polyHavenCatalogCache.getValue(typeParam)
@@ -122,11 +125,15 @@ class AssetStoreClient(
                     author = authorNames,
                     license = "CC0",
                     sourceUrl = "https://polyhaven.com/a/$slug",
-                    thumbnailUrl = "https://cdn.polyhaven.com/asset_img/thumbs/$slug.png?width=256",
+                    thumbnailUrl = "https://cdn.polyhaven.com/asset_img/thumbs/$slug.png?width=512",
                     categories = cats,
                     tags = tags,
                     hasLods = hasLodTag,
                     resolution = "1k",
+                    resourceCategory = ResourceCategory.fromAssetKind(assetKind),
+                    resourceSubtype = CatalogAsset.defaultSubtypeForKind(assetKind),
+                    previewSource = PreviewSourceType.PROVIDER_THUMBNAIL,
+                    summary = cats.take(3).joinToString(" · "),
                 ),
             )
             if (results.size >= limit) break
@@ -145,7 +152,7 @@ class AssetStoreClient(
         val root = JSONObject(resp.bodyText())
         val files = mutableListOf<AssetDownloadFile>()
         when (asset.kind) {
-            AssetKind.MODEL_3D, AssetKind.ALL -> {
+            AssetKind.MODEL_3D, AssetKind.ALL, AssetKind.TERRAIN, AssetKind.ANIMATION -> {
                 val gltfRoot = root.optJSONObject("gltf") ?: root.optJSONObject("glb")
                 val resKey = pickResolution(gltfRoot, preferredResolution)
                 val resObj = gltfRoot?.optJSONObject(resKey)
@@ -186,6 +193,8 @@ class AssetStoreClient(
                 addPolyHavenMap(root, "Diffuse", "albedo", preferredResolution, files)
                 addPolyHavenMap(root, "nor_gl", "normal", preferredResolution, files)
                 addPolyHavenMap(root, "Rough", "roughness", preferredResolution, files)
+                addPolyHavenMap(root, "Metalness", "metallic", preferredResolution, files)
+                addPolyHavenMap(root, "AO", "ao", preferredResolution, files)
             }
             AssetKind.HDRI_SKY -> {
                 val hdriRoot = root.optJSONObject("hdri")
@@ -210,6 +219,7 @@ class AssetStoreClient(
                     }
                 }
             }
+            else -> {}
         }
         if (files.isEmpty()) {
             error("No se encontraron archivos compatibles (glTF/PBR/HDRI) para ${asset.slug}")
@@ -223,11 +233,14 @@ class AssetStoreClient(
         preferredResolution: String = "1K",
         limit: Int = 24,
     ): Result<List<CatalogAsset>> = runCatching {
+        if (kind in setOf(AssetKind.SHADER, AssetKind.TERRAIN, AssetKind.ANIMATION, AssetKind.AUDIO_OTHER)) {
+            return@runCatching emptyList()
+        }
         val types = when (kind) {
             AssetKind.MODEL_3D -> "3DModel"
             AssetKind.PBR_MATERIAL -> "Material"
             AssetKind.HDRI_SKY -> "HDRI"
-            AssetKind.ALL -> "Material,3DModel,HDRI"
+            else -> "Material,3DModel,HDRI"
         }
         val encodedQ = java.net.URLEncoder.encode(query.trim(), "UTF-8")
         val url = "https://ambientcg.com/api/v2/full_json?type=$types&limit=$limit&include=downloadData,imageData&q=$encodedQ"
@@ -251,8 +264,10 @@ class AssetStoreClient(
             val category = item.optString("displayCategory", dataType).trim()
             val tags = jsonStringArray(item, "tags")
             val previewObj = item.optJSONObject("previewImage")
-            val thumb = previewObj?.optString("256-JPG-FFFFFF")
+            val thumb = previewObj?.optString("512-JPG-FFFFFF")
                 ?.takeIf { it.isNotBlank() }
+                ?: previewObj?.optString("256-JPG-FFFFFF")
+                    ?.takeIf { it.isNotBlank() }
                 ?: previewObj?.optString("256-JPG-242424")
                 ?: ""
 
@@ -273,6 +288,10 @@ class AssetStoreClient(
                     hasLods = false,
                     resolution = preferredResolution.lowercase(),
                     downloadFiles = downloadFiles,
+                    resourceCategory = ResourceCategory.fromAssetKind(assetKind),
+                    resourceSubtype = CatalogAsset.defaultSubtypeForKind(assetKind),
+                    previewSource = if (thumb.isNotBlank()) PreviewSourceType.PROVIDER_THUMBNAIL else PreviewSourceType.ILLUSTRATIVE_BADGED,
+                    summary = category,
                 ),
             )
         }
@@ -320,7 +339,7 @@ class AssetStoreClient(
                 val gPath = "$godotPrefix/$cleanRel"
                 when (fileSpec.role) {
                     "model", "hdri" -> primaryGodotPath = gPath
-                    "albedo", "normal", "roughness" -> {
+                    "albedo", "normal", "roughness", "metallic", "ao" -> {
                         pbrMaps[fileSpec.role] = gPath
                         if (fileSpec.role == "albedo" && primaryGodotPath.isEmpty()) {
                             primaryGodotPath = gPath
@@ -471,11 +490,11 @@ class AssetStoreClient(
         pbrMaps: MutableMap<String, String>,
     ): String? {
         val lower = rel.lowercase()
-        if (lower.endsWith(".glb") || lower.endsWith(".gltf")) return godotPath
+        if (lower.endsWith(".glb") || lower.endsWith(".gltf") || lower.endsWith(".obj")) return godotPath
         if (kind == AssetKind.HDRI_SKY && (lower.endsWith(".hdr") || lower.endsWith(".exr"))) {
             return godotPath
         }
-        if (lower.endsWith(".jpg") || lower.endsWith(".png")) {
+        if (lower.endsWith(".jpg") || lower.endsWith(".png") || lower.endsWith(".webp")) {
             when {
                 lower.contains("color") || lower.contains("diff") || lower.contains("albedo") -> {
                     pbrMaps["albedo"] = godotPath
@@ -487,6 +506,12 @@ class AssetStoreClient(
                 }
                 lower.contains("rough") -> {
                     pbrMaps["roughness"] = godotPath
+                }
+                lower.contains("metal") -> {
+                    pbrMaps["metallic"] = godotPath
+                }
+                lower.contains("ambientocclusion") || lower.contains("_ao") || lower.contains("occlusion") -> {
+                    pbrMaps["ao"] = godotPath
                 }
             }
         }

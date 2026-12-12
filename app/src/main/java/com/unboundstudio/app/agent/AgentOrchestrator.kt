@@ -308,11 +308,12 @@ class AgentOrchestrator(
 
         val assetsBlock = if (attachedAssets.isNotEmpty()) {
             val lines = attachedAssets.joinToString("\n") { a ->
-                "- ${a.id} (${a.kind.id}, ${a.license}): entry=${a.godotEntryPath.ifBlank { "sin descargar" }} maps=${a.godotPbrMaps}"
+                "- ${a.id} (${a.resourceCategory.label}/${a.resourceSubtype.label}, ${a.license}): entry=${a.godotEntryPath.ifBlank { "sin descargar" }} maps=${a.godotPbrMaps}"
             }
             """
-            ASSETS CC0 SELECCIONADOS POR EL USUARIO (plan.md §18.5 — úsalos prioritariamente con asset_import_gltf / asset_apply_pbr_maps / asset_apply_hdri y no busques sustitutos):
+            ASSETS CC0 SELECCIONADOS POR EL USUARIO (respeta su categoría real: modelos con asset_import_gltf/asset_import_universal, materiales/shaders con asset_preview_material_or_shader o asset_apply_pbr_maps sobre malla destino, terrenos con asset_import_heightmap, HDRI con asset_apply_hdri, audio con asset_import_audio, fuentes con asset_import_font):
             $lines
+            REGLA CRÍTICA: Nunca conviertas audio, fuentes, HDRIs o materiales sueltos en cubos genéricos. Respeta la elevación real de terrenos aunque crucen Y=0.
             """.trimIndent()
         } else {
             ""
