@@ -47,6 +47,7 @@ class LlmProviderException(message: String, val statusCode: Int? = null) : Runti
 
 /**
  * Adaptador BYOK agnóstico para proveedores LLM con soporte nativo de tool-calling:
+ * - OpenRouter (/api/v1/chat/completions)
  * - OpenAI-compatible (/v1/chat/completions)
  * - Anthropic Messages (/v1/messages)
  * - Gemini generateContent (/v1beta/models/{model}:generateContent)
@@ -64,7 +65,11 @@ class LlmProviderClient(
         if (config.apiKey.isBlank()) {
             throw LlmProviderException("Falta configurar la API Key BYOK en Ajustes.")
         }
+        if (config.model.isBlank()) {
+            throw LlmProviderException("Falta configurar el modelo de ${config.provider.displayName} en Ajustes.")
+        }
         val (url, headers, payload) = when (config.provider) {
+            LlmProviderType.OPENROUTER,
             LlmProviderType.OPENAI_COMPATIBLE -> buildOpenAiRequest(config, systemPrompt, messages, tools)
             LlmProviderType.ANTHROPIC -> buildAnthropicRequest(config, systemPrompt, messages, tools)
             LlmProviderType.GEMINI -> buildGeminiRequest(config, systemPrompt, messages, tools)
@@ -77,7 +82,7 @@ class LlmProviderClient(
         }
 
         if (!response.isSuccessful) {
-            val detail = extractProviderError(response.body)
+            val detail = extractProviderError(response.body, config.provider, response.statusCode)
             throw LlmProviderException(
                 "${config.provider.displayName} HTTP ${response.statusCode}: $detail",
                 response.statusCode,
@@ -85,7 +90,8 @@ class LlmProviderClient(
         }
 
         return when (config.provider) {
-            LlmProviderType.OPENAI_COMPATIBLE -> parseOpenAiResponse(response.body)
+            LlmProviderType.OPENROUTER,
+            LlmProviderType.OPENAI_COMPATIBLE -> parseOpenAiResponse(response.body, config.provider)
             LlmProviderType.ANTHROPIC -> parseAnthropicResponse(response.body)
             LlmProviderType.GEMINI -> parseGeminiResponse(response.body)
         }
@@ -128,18 +134,35 @@ class LlmProviderClient(
         }
     }
 
+    internal fun resolveOpenAiEndpoint(config: LlmConfig): String {
+        val rawUrl = config.baseUrl.trim().ifEmpty { config.provider.defaultEndpoint }.trimEnd('/')
+        if (rawUrl.endsWith("/chat/completions")) return rawUrl
+        if (config.provider == LlmProviderType.OPENROUTER) {
+            return when {
+                rawUrl.endsWith("/api/v1") -> "$rawUrl/chat/completions"
+                rawUrl.endsWith("/api") -> "$rawUrl/v1/chat/completions"
+                rawUrl.contains("openrouter.ai") && !rawUrl.contains("/api/") -> "$rawUrl/api/v1/chat/completions"
+                else -> "$rawUrl/chat/completions"
+            }
+        }
+        return "$rawUrl/chat/completions"
+    }
+
     internal fun buildOpenAiRequest(
         config: LlmConfig,
         systemPrompt: String,
         messages: List<LlmMessage>,
         tools: List<ToolDefinition>,
     ): Triple<String, Map<String, String>, JSONObject> {
-        val rawUrl = config.baseUrl.trim().ifEmpty { config.provider.defaultEndpoint }.trimEnd('/')
-        val url = if (rawUrl.endsWith("/chat/completions")) rawUrl else "$rawUrl/chat/completions"
-        val headers = mapOf(
+        val url = resolveOpenAiEndpoint(config)
+        val headers = linkedMapOf(
             "Authorization" to "Bearer ${config.apiKey.trim()}",
             "Content-Type" to "application/json",
         )
+        if (config.provider == LlmProviderType.OPENROUTER) {
+            headers["HTTP-Referer"] = "https://vertilrealms.app"
+            headers["X-Title"] = "VertilRealms"
+        }
         val msgArray = JSONArray().apply {
             put(JSONObject().put("role", "system").put("content", systemPrompt))
             messages.forEach { msg ->
@@ -147,7 +170,14 @@ class LlmProviderClient(
                     is LlmMessage.User -> put(JSONObject().put("role", "user").put("content", msg.text))
                     is LlmMessage.Assistant -> {
                         val obj = JSONObject().put("role", "assistant")
-                        if (!msg.text.isNullOrBlank()) obj.put("content", msg.text) else obj.put("content", JSONObject.NULL)
+                        if (!msg.text.isNullOrBlank()) {
+                            obj.put("content", msg.text)
+                        } else if (config.provider == LlmProviderType.OPENROUTER) {
+                            // Varios proveedores detrás de OpenRouter rechazan content = null en turnos con tool_calls
+                            obj.put("content", "")
+                        } else {
+                            obj.put("content", JSONObject.NULL)
+                        }
                         if (msg.toolCalls.isNotEmpty()) {
                             val calls = JSONArray()
                             msg.toolCalls.forEach { call ->
@@ -168,12 +198,14 @@ class LlmProviderClient(
                         put(obj)
                     }
                     is LlmMessage.ToolResult -> {
-                        put(
-                            JSONObject()
-                                .put("role", "tool")
-                                .put("tool_call_id", msg.toolCallId)
-                                .put("content", msg.contentJson),
-                        )
+                        val toolObj = JSONObject()
+                            .put("role", "tool")
+                            .put("tool_call_id", msg.toolCallId.ifBlank { "call_${msg.toolName}" })
+                            .put("content", msg.contentJson)
+                        if (msg.toolName.isNotBlank()) {
+                            toolObj.put("name", msg.toolName)
+                        }
+                        put(toolObj)
                     }
                 }
             }
@@ -202,27 +234,43 @@ class LlmProviderClient(
         return Triple(url, headers, body)
     }
 
-    internal fun parseOpenAiResponse(body: String): LlmTurnResponse {
+    internal fun parseOpenAiResponse(
+        body: String,
+        provider: LlmProviderType = LlmProviderType.OPENAI_COMPATIBLE,
+    ): LlmTurnResponse {
         val root = JSONObject(body)
+        // OpenRouter puede devolver HTTP 200 con un bloque "error" cuando falla un proveedor upstream.
+        root.optJSONObject("error")?.let { errObj ->
+            val errCode = errObj.opt("code")?.toString()?.toIntOrNull()
+            val detail = extractProviderError(body, provider, errCode)
+            throw LlmProviderException("${provider.displayName}: $detail", errCode)
+        }
         val choices = root.optJSONArray("choices")
-            ?: throw LlmProviderException("Respuesta OpenAI sin choices")
-        if (choices.length() == 0) throw LlmProviderException("Respuesta OpenAI vacía")
+            ?: throw LlmProviderException("Respuesta ${provider.displayName} sin choices")
+        if (choices.length() == 0) throw LlmProviderException("Respuesta ${provider.displayName} vacía")
         val first = choices.getJSONObject(0)
         val message = first.optJSONObject("message")
-            ?: throw LlmProviderException("Respuesta OpenAI sin message")
-        val text = message.opt("content")?.takeIf { it != JSONObject.NULL }?.toString()
+            ?: throw LlmProviderException("Respuesta ${provider.displayName} sin message")
+        val text = extractOpenAiMessageText(message.opt("content"))
         val calls = mutableListOf<LlmToolCall>()
         val rawCalls = message.optJSONArray("tool_calls")
         if (rawCalls != null) {
             for (i in 0 until rawCalls.length()) {
                 val item = rawCalls.getJSONObject(i)
                 val fn = item.optJSONObject("function") ?: continue
-                val id = item.optString("id", "call_$i")
+                val id = item.optString("id", "").ifBlank { "call_$i" }
                 val name = fn.optString("name", "")
                 if (name.isBlank()) continue
                 val argsObj = when (val rawArgs = fn.opt("arguments")) {
                     is JSONObject -> rawArgs
-                    is String -> runCatching { JSONObject(rawArgs.ifBlank { "{}" }) }.getOrDefault(JSONObject())
+                    is String -> {
+                        val trimmed = rawArgs.trim()
+                        if (trimmed.isEmpty() || trimmed.equals("null", ignoreCase = true)) {
+                            JSONObject()
+                        } else {
+                            runCatching { JSONObject(trimmed) }.getOrDefault(JSONObject())
+                        }
+                    }
                     else -> JSONObject()
                 }
                 calls.add(LlmToolCall(id = id, name = name, arguments = argsObj))
@@ -232,8 +280,34 @@ class LlmProviderClient(
             text = text,
             toolCalls = calls,
             finishReason = first.optString("finish_reason", ""),
-            provider = LlmProviderType.OPENAI_COMPATIBLE,
+            provider = provider,
         )
+    }
+
+    private fun extractOpenAiMessageText(rawContent: Any?): String? {
+        if (rawContent == null || rawContent == JSONObject.NULL) return null
+        return when (rawContent) {
+            is String -> rawContent.takeIf { it.isNotBlank() }
+            is JSONArray -> buildString {
+                for (i in 0 until rawContent.length()) {
+                    when (val part = rawContent.opt(i)) {
+                        is JSONObject -> {
+                            val t = part.optString("text", "")
+                            if (t.isNotBlank()) {
+                                if (isNotEmpty()) append('\n')
+                                append(t)
+                            }
+                        }
+                        is String -> if (part.isNotBlank()) {
+                            if (isNotEmpty()) append('\n')
+                            append(part)
+                        }
+                        else -> Unit
+                    }
+                }
+            }.ifBlank { null }
+            else -> rawContent.toString().takeIf { it.isNotBlank() }
+        }
     }
 
     internal fun buildAnthropicRequest(
@@ -459,13 +533,40 @@ class LlmProviderClient(
         )
     }
 
-    private fun extractProviderError(body: String): String {
-        if (body.isBlank()) return "sin detalles"
-        return runCatching {
-            val root = JSONObject(body)
-            root.optJSONObject("error")?.optString("message")?.takeIf { it.isNotBlank() }
-                ?: root.optString("message").takeIf { it.isNotBlank() }
-                ?: body.take(240)
-        }.getOrElse { body.take(240) }
+    private fun extractProviderError(
+        body: String,
+        provider: LlmProviderType,
+        statusCode: Int? = null,
+    ): String {
+        val baseMsg = if (body.isBlank()) {
+            "sin detalles"
+        } else {
+            runCatching {
+                val root = JSONObject(body)
+                val errObj = root.optJSONObject("error")
+                val mainMsg = errObj?.optString("message")?.takeIf { it.isNotBlank() }
+                    ?: root.optString("message").takeIf { it.isNotBlank() }
+                    ?: body.take(240)
+                val metadata = errObj?.optJSONObject("metadata")
+                val upstreamName = metadata?.optString("provider_name")?.takeIf { it.isNotBlank() }
+                val rawMeta = metadata?.optString("raw")?.takeIf { it.isNotBlank() }?.take(180)
+                buildString {
+                    append(mainMsg)
+                    if (upstreamName != null) append(" [$upstreamName]")
+                    if (rawMeta != null && !mainMsg.contains(rawMeta)) append(" · $rawMeta")
+                }
+            }.getOrElse { body.take(240) }
+        }
+        if (provider == LlmProviderType.OPENROUTER) {
+            val hint = when (statusCode) {
+                401 -> " · Verifica tu clave sk-or-v1- en openrouter.ai/keys."
+                402 -> " · Créditos insuficientes en OpenRouter (prueba un modelo ':free' o recarga saldo)."
+                404 -> " · Modelo no encontrado o sin endpoints con tool-calling (usa formato 'proveedor/modelo', ej. google/gemini-2.5-flash)."
+                429 -> " · Límite temporal de peticiones en OpenRouter; reintenta o cambia de modelo."
+                else -> ""
+            }
+            return "$baseMsg$hint"
+        }
+        return baseMsg
     }
 }

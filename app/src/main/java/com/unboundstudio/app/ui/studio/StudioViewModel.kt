@@ -35,6 +35,7 @@ import com.unboundstudio.app.projects.ProjectJournal
 import com.unboundstudio.app.projects.ProjectRepository
 import com.unboundstudio.app.projects.StudioProject
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -44,6 +45,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -64,6 +67,9 @@ class StudioViewModel(
     private var agentJob: Job? = null
     private var lastLiveRefreshMs = 0L
     private var resumeCheckDone = false
+    private val llmSaveMutex = Mutex()
+    private val pendingLlmSaves = AtomicInteger(0)
+    private val llmProviderDrafts = mutableMapOf<LlmProviderType, Pair<String, String>>()
 
     private var audioPreviewPlayer: MediaPlayer? = null
 
@@ -150,7 +156,9 @@ class StudioViewModel(
         val store = settingsStore ?: return
         viewModelScope.launch {
             store.configFlow.collect { cfg ->
-                _uiState.update { it.copy(llmConfig = cfg) }
+                if (pendingLlmSaves.get() == 0 && cfg != _uiState.value.llmConfig) {
+                    _uiState.update { it.copy(llmConfig = cfg) }
+                }
             }
         }
     }
@@ -305,16 +313,11 @@ class StudioViewModel(
 
     fun selectLlmProvider(provider: LlmProviderType) {
         val prev = _uiState.value.llmConfig
-        val nextModel = if (prev.model.isBlank() || LlmProviderType.entries.any { it.defaultModel == prev.model }) {
-            provider.defaultModel
-        } else {
-            prev.model
-        }
-        val nextBaseUrl = if (prev.baseUrl.isBlank() || LlmProviderType.entries.any { it.defaultEndpoint == prev.baseUrl }) {
-            provider.defaultEndpoint
-        } else {
-            prev.baseUrl
-        }
+        if (prev.provider == provider) return
+        llmProviderDrafts[prev.provider] = prev.model to prev.baseUrl
+        val savedDraft = llmProviderDrafts[provider]
+        val nextModel = savedDraft?.first?.ifBlank { provider.defaultModel } ?: provider.defaultModel
+        val nextBaseUrl = savedDraft?.second?.ifBlank { provider.defaultEndpoint } ?: provider.defaultEndpoint
         persistLlmConfig(
             prev.copy(
                 provider = provider,
@@ -350,10 +353,18 @@ class StudioViewModel(
     }
 
     private fun persistLlmConfig(next: LlmConfig) {
+        llmProviderDrafts[next.provider] = next.model to next.baseUrl
         _uiState.update { it.copy(llmConfig = next, connectionTestResult = null) }
         val store = settingsStore ?: return
+        pendingLlmSaves.incrementAndGet()
         viewModelScope.launch(Dispatchers.IO) {
-            store.save(next)
+            try {
+                llmSaveMutex.withLock {
+                    store.save(next)
+                }
+            } finally {
+                pendingLlmSaves.decrementAndGet()
+            }
         }
     }
 

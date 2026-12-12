@@ -35,8 +35,8 @@ class LlmSettingsStore(private val context: Context) : LlmSettingsRepository {
         LlmConfig(
             provider = provider,
             apiKey = prefs[Keys.API_KEY].orEmpty(),
-            model = prefs[Keys.MODEL]?.takeIf { it.isNotBlank() } ?: provider.defaultModel,
-            baseUrl = prefs[Keys.BASE_URL]?.takeIf { it.isNotBlank() } ?: provider.defaultEndpoint,
+            model = prefs[Keys.MODEL] ?: provider.defaultModel,
+            baseUrl = prefs[Keys.BASE_URL] ?: provider.defaultEndpoint,
             maxSteps = (prefs[Keys.MAX_STEPS] ?: 200).coerceIn(50, 500),
             responseLanguage = prefs[Keys.RESPONSE_LANGUAGE] ?: "es",
             toolScope = AgentToolScope.fromId(prefs[Keys.TOOL_SCOPE]),

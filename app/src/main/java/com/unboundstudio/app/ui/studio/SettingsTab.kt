@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Visibility
@@ -346,7 +347,16 @@ private fun ByokLlmConfigCard(
                 value = cfg.apiKey,
                 onValueChange = { vm.updateLlmConfig(apiKey = it) },
                 label = { Text("API Key (${cfg.provider.displayName})") },
-                placeholder = { Text("Pega tu clave personal (se guarda solo en tu dispositivo)") },
+                placeholder = { Text(cfg.provider.apiKeyPlaceholder) },
+                supportingText = {
+                    Text(
+                        if (cfg.provider == LlmProviderType.OPENROUTER) {
+                            "Clave de openrouter.ai/keys (solo se guarda en tu dispositivo)"
+                        } else {
+                            "Se guarda solo en tu dispositivo"
+                        },
+                    )
+                },
                 singleLine = true,
                 visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
                 trailingIcon = {
@@ -368,17 +378,71 @@ private fun ByokLlmConfigCard(
             OutlinedTextField(
                 value = cfg.model,
                 onValueChange = { vm.updateLlmConfig(model = it) },
-                label = { Text("Modelo") },
+                label = { Text("Modelo (${cfg.provider.displayName})") },
+                placeholder = { Text(cfg.provider.defaultModel) },
+                isError = cfg.model.isBlank(),
+                supportingText = {
+                    Text(
+                        if (cfg.model.isBlank()) {
+                            "Escribe cualquier modelo o elige un preset (predeterminado: ${cfg.provider.defaultModel})"
+                        } else {
+                            cfg.provider.modelHint
+                        },
+                    )
+                },
+                trailingIcon = {
+                    if (cfg.model.isNotEmpty()) {
+                        IconButton(
+                            onClick = { vm.updateLlmConfig(model = "") },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("byok_model_clear_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = "Limpiar modelo",
+                            )
+                        }
+                    }
+                },
                 singleLine = true,
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("byok_model_input"),
             )
 
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Modelos sugeridos (predeterminado o personalizado)", style = MaterialTheme.typography.labelMedium)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    cfg.provider.suggestedModels.forEach { preset ->
+                        val sanitizedTag = preset.replace("/", "_").replace(":", "_")
+                        FilterChip(
+                            selected = cfg.model.trim() == preset,
+                            onClick = { vm.updateLlmConfig(model = preset) },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("byok_model_preset_$sanitizedTag"),
+                            label = {
+                                Text(
+                                    text = if (preset == cfg.provider.defaultModel) "$preset ★" else preset,
+                                    style = MaterialTheme.typography.labelMedium,
+                                )
+                            },
+                        )
+                    }
+                }
+            }
+
             OutlinedTextField(
                 value = cfg.baseUrl,
                 onValueChange = { vm.updateLlmConfig(baseUrl = it) },
                 label = { Text("Dirección endpoint (URL)") },
+                placeholder = { Text(cfg.provider.defaultEndpoint) },
                 singleLine = true,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -474,7 +538,11 @@ private fun ByokLlmConfigCard(
                         Icon(
                             imageVector = if (res.ok) Icons.Filled.CheckCircle else Icons.Filled.ErrorOutline,
                             contentDescription = null,
-                            tint = if (res.ok) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.error,
+                            tint = when {
+                                res.ok && res.supportsToolCalling -> MaterialTheme.colorScheme.tertiary
+                                res.ok -> MaterialTheme.colorScheme.secondary
+                                else -> MaterialTheme.colorScheme.error
+                            },
                         )
                         Text(
                             text = res.message,
